@@ -51,9 +51,7 @@ fn read_month(text: &str) -> Option<String> {
 impl PerthApp {
     pub(crate) fn budget_pane(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        if theme::pane_header(ui, Icon::Budget, &tr!("pane-budget"), &tr!("pane-budget-tip"), |ui| {
-            icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
-        }) {
+        if theme::pane_header(ui, &tr!("pane-budget"), &tr!("pane-budget-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let p = &self.session.project;
@@ -140,10 +138,14 @@ impl PerthApp {
             }
             theme::fact(ui, &tr!("budget-planned"), &money(line.planned), t.text);
             theme::fact(ui, &tr!("budget-unplanned"), &money(line.unplanned()), if line.unplanned() == 0 { t.text } else { t.red });
-            theme::row(ui, &tr!("budget-month"), |ui, label| {
-                ui.add(egui::TextEdit::singleline(&mut form.month).desired_width(70.0).hint_text("11/2026")).labelled_by(label);
+            let month_label = theme::row(ui, &tr!("budget-month"), |ui, label| {
+                ui.add(egui::TextEdit::singleline(&mut form.month).desired_width(theme::fill(ui)).hint_text("11/2026")).labelled_by(label);
+                label
+            });
+            ui.horizontal(|ui| {
+                theme::under_fields(ui);
                 ui.add(egui::TextEdit::singleline(&mut form.month_amount).desired_width(theme::fill(ui)).hint_text(tr!("budget-amount")))
-                    .labelled_by(label);
+                    .labelled_by(month_label);
             });
             ui.horizontal(|ui| {
                 theme::under_fields(ui);

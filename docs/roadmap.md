@@ -139,6 +139,11 @@ and the scheduling literature; see [`scheduling-parity.md`](scheduling-parity.md
   `BaselineProject` with the project's current baseline.
 
 ## M3 — the Activities window
+- The window laid out as a code editor: the menus in one title bar, the views as tabs over a bar
+  of tools, docks resized at their edges (the Outline at the left, the calculation under the view,
+  one pane at the right) opened from the status bar, and a command palette (Ctrl+Shift+P).
+  The project is also edited as text beside the chart (Ctrl+E, `project.script`). It
+  takes the place of the header, toolbar and rails described below.
 - *Started:* a quiet header as in an online spreadsheet (the mark, the project's name and
   whether it is saved, the File, Edit, Project and View menus under it, search, theme and the
   Schedule button) over one slim toolbar of small icons (undo and redo, add and delete, what the
@@ -152,7 +157,7 @@ and the scheduling literature; see [`scheduling-parity.md`](scheduling-parity.md
   As write Perth JSON atomically. The first window: the activity table (ID, name,
   duration, early and late start and finish, total and free float) beside the Gantt chart
   (months and weeks, non-working days shaded, early bars red on the critical path, late bars
-  beneath, the float as a line, summaries as brackets, milestones as diamonds), in WBS order,
+  beneath, the float as a fainter stretch, summaries as lines, milestones as diamonds), in WBS order,
   scrolling together; Open (Ctrl+O), Sample, Schedule (F9); a status line; English and
   Brazilian Portuguese, light and dark; an offscreen snapshot example and kittest tests.
   The Activities window (#16): Details in tabs (General, Status, Relationships, Notes), notes per

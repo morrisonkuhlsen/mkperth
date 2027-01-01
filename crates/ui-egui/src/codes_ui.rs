@@ -29,9 +29,7 @@ fn kind_name(k: FieldKind) -> String {
 
 impl PerthApp {
     pub(crate) fn codes_pane(&mut self, ui: &mut egui::Ui) {
-        if theme::pane_header(ui, Icon::Codes, &tr!("pane-codes"), &tr!("pane-codes-tip"), |ui| {
-            icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
-        }) {
+        if theme::pane_header(ui, &tr!("pane-codes"), &tr!("pane-codes-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let c = &self.session.project.classification;
@@ -314,7 +312,7 @@ pub struct OrganisationForm {
 impl PerthApp {
     /// The Organisation pane: the project's place in the EPS, the OBS, who answers for the project.
     pub(crate) fn organisation_pane(&mut self, ui: &mut egui::Ui) {
-        if theme::pane_header(ui, Icon::People, &tr!("pane-organisation"), &tr!("pane-organisation-tip"), |ui| {
+        if theme::pane_header(ui, &tr!("pane-organisation"), &tr!("pane-organisation-tip"), |ui| {
             icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
         }) {
             self.side = None;

@@ -2,6 +2,8 @@
 //! kept only if it holds together (no loop of relationships, no repeated ID); the project before
 //! it goes on the undo stack.
 
+use std::collections::{HashMap, HashSet};
+
 use mkperth_core::{
     Activity, ActivityKind, Calendar, Constraint, CriticalBy, Date, EtcTechnique, EvTechnique, FloatKind, Period, ProgressMode, Project, Region,
     Relationship, RelationshipType,
@@ -170,6 +172,46 @@ fn find(project: &Project, id: &str) -> Result<usize, EngineError> {
     project.activities.iter().position(|a| a.id == id).ok_or_else(|| EngineError::UnknownActivity(id.to_string()))
 }
 
+/// The IDs of activities changed everywhere they are named but on the activities themselves:
+/// from each key to its value, all at once.
+pub(crate) fn rename(p: &mut Project, ids: &HashMap<String, String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let to = |id: &mut String| {
+        if let Some(new) = ids.get(id) {
+            id.clone_from(new);
+        }
+    };
+    for r in &mut p.relationships {
+        to(&mut r.predecessor);
+        to(&mut r.successor);
+    }
+    p.activities.iter_mut().filter_map(|a| a.parent.as_mut()).for_each(to);
+    p.assignments.iter_mut().for_each(|a| to(&mut a.activity));
+    p.comments.iter_mut().for_each(|c| to(&mut c.activity));
+    p.expenses.iter_mut().for_each(|e| to(&mut e.activity));
+    p.budget.budgets.iter_mut().filter_map(|b| b.wbs.as_mut()).for_each(to);
+    p.budget.log.iter_mut().filter_map(|c| c.wbs.as_mut()).for_each(to);
+    p.earned_value.records.iter_mut().for_each(|r| to(&mut r.activity));
+}
+
+/// What names the activities `ids`, which are going, goes with them: their relationships,
+/// assignments, comments, costs and budgets.
+pub(crate) fn forget(p: &mut Project, ids: &HashSet<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let on = |wbs: &Option<String>| wbs.as_ref().is_some_and(|w| ids.contains(w));
+    p.relationships.retain(|r| !ids.contains(&r.predecessor) && !ids.contains(&r.successor));
+    p.assignments.retain(|a| !ids.contains(&a.activity));
+    p.comments.retain(|c| !ids.contains(&c.activity));
+    p.expenses.retain(|e| !ids.contains(&e.activity));
+    p.budget.budgets.retain(|b| !on(&b.wbs));
+    p.budget.log.retain(|c| !on(&c.wbs));
+    p.earned_value.records.retain(|r| !ids.contains(&r.activity));
+}
+
 impl Session {
     /// What undo would undo, if anything.
     pub fn undo_label(&self) -> Option<&str> {
@@ -190,18 +232,24 @@ impl Session {
             return Err(e.into());
         }
         let old = std::mem::replace(&mut self.project, project);
-        self.undo.push((label, old));
-        if self.undo.len() > UNDO_DEPTH {
-            self.undo.remove(0);
-        }
+        self.push_undo(label, old);
         self.redo.clear();
         self.schedule = schedule;
         self.modified = true;
         Ok(())
     }
 
+    /// Keeps the project a change was made to, for undo.
+    pub(crate) fn push_undo(&mut self, label: String, old: Project) {
+        self.undo.push((label, old));
+        if self.undo.len() > UNDO_DEPTH {
+            self.undo.remove(0);
+        }
+    }
+
     pub(crate) fn undo_change(&mut self) -> Result<(), EngineError> {
         let (label, project) = self.undo.pop().ok_or(EngineError::NothingToUndo)?;
+        self.script = self.script.take().filter(|_| label == tr!("undo-script"));
         let now = std::mem::replace(&mut self.project, project);
         self.redo.push((label, now));
         self.modified = true;
@@ -211,6 +259,7 @@ impl Session {
 
     pub(crate) fn redo_change(&mut self) -> Result<(), EngineError> {
         let (label, project) = self.redo.pop().ok_or(EngineError::NothingToRedo)?;
+        self.script = self.script.take().filter(|_| label == tr!("undo-script"));
         let now = std::mem::replace(&mut self.project, project);
         self.undo.push((label, now));
         self.modified = true;
@@ -568,37 +617,7 @@ impl Session {
                 if p.activities.iter().any(|a| a.id == new) {
                     return Err(EngineError::DuplicateId(new.to_string()));
                 }
-                // The ID changes everywhere it's named.
-                for r in &mut p.relationships {
-                    for end in [&mut r.predecessor, &mut r.successor] {
-                        if *end == id {
-                            *end = new.to_string();
-                        }
-                    }
-                }
-                for a in &mut p.activities {
-                    if a.parent.as_deref() == Some(id.as_str()) {
-                        a.parent = Some(new.to_string());
-                    }
-                }
-                for a in p.assignments.iter_mut().filter(|a| a.activity == id) {
-                    a.activity = new.to_string();
-                }
-                for c in p.comments.iter_mut().filter(|c| c.activity == id) {
-                    c.activity = new.to_string();
-                }
-                for e in p.expenses.iter_mut().filter(|e| e.activity == id) {
-                    e.activity = new.to_string();
-                }
-                for b in p.budget.budgets.iter_mut().filter(|b| b.wbs.as_deref() == Some(id.as_str())) {
-                    b.wbs = Some(new.to_string());
-                }
-                for c in p.budget.log.iter_mut().filter(|c| c.wbs.as_deref() == Some(id.as_str())) {
-                    c.wbs = Some(new.to_string());
-                }
-                for r in p.earned_value.records.iter_mut().filter(|r| r.activity == id) {
-                    r.activity = new.to_string();
-                }
+                rename(p, &HashMap::from([(id.clone(), new.to_string())]));
             }
             if let Some(par) = parent.as_deref().filter(|s| !s.is_empty()) {
                 if par == id {
@@ -722,14 +741,8 @@ impl Session {
             for id in &ids {
                 let k = find(p, id)?;
                 let removed = p.activities.remove(k);
-                // Its relationships and assignments go with it; its children move up to its parent.
-                p.relationships.retain(|r| r.predecessor != *id && r.successor != *id);
-                p.assignments.retain(|a| a.activity != *id);
-                p.comments.retain(|c| c.activity != *id);
-                p.expenses.retain(|e| e.activity != *id);
-                p.budget.budgets.retain(|b| b.wbs.as_deref() != Some(id.as_str()));
-                p.budget.log.retain(|c| c.wbs.as_deref() != Some(id.as_str()));
-                p.earned_value.records.retain(|r| r.activity != *id);
+                // What names it goes with it; its children move up to its parent.
+                forget(p, &HashSet::from([id.clone()]));
                 for a in &mut p.activities {
                     if a.parent.as_deref() == Some(id.as_str()) {
                         a.parent = removed.parent.clone();

@@ -2,7 +2,7 @@
 //! touching the screen.
 //!
 //! `cargo run -p mkperth-ui-egui --example snapshot -- [--in project.json] [--face FONT_FILE | --faces REGULAR BOLD] [--dark] [--lang CODE]
-//!  [--select N] [--resource N] [--group code:NAME|field:NAME] [--column code:NAME|field:NAME]… [--side details|filters|notes|calendars|levelling|pert|baselines|costs|budget|earned|codes|organisation] [--details general|status|relationships|notes|resources|comments] [--scale PT_PER_DAY] [--offset DAYS] [--table-width PT] [--today YYYY-MM-DD] [--compact] [--toolbar-hidden] [--present] [--splash] [--backstage home|new|open|info|export|about] [--view activities|resources|network] [--cmd id=JSON]… [--click LABEL]… [--size 1360x820] out.png` (`--select` selects the activity at row N, from 1, `--resource` the resource;
+//!  [--select N] [--resource N] [--group code:NAME|field:NAME] [--column code:NAME|field:NAME]… [--side details|filters|notes|calendars|levelling|pert|baselines|costs|budget|earned|codes|organisation] [--details general|status|relationships|notes|resources|comments] [--scale PT_PER_DAY] [--offset DAYS] [--table-width PT] [--today YYYY-MM-DD] [--compact] [--code [--type TEXT]] [--toolbar-hidden] [--present] [--splash] [--backstage home|new|open|info|export|about] [--view activities|resources|network] [--cmd id=JSON]… [--click LABEL]… [--size 1360x820] out.png` (`--select` selects the activity at row N, from 1, `--resource` the resource;
 //!  `--click` clicks what has that accessible name, in order: `--click View --click Theme` opens a submenu)
 
 use egui_kittest::kittest::Queryable as _;
@@ -16,6 +16,7 @@ fn main() -> Result<(), String> {
     let mut dark = false;
     let mut clicks = Vec::new();
     let mut splash = false;
+    let mut typed = None;
     let mut i = 0;
     while let Some(arg) = args.get(i) {
         match arg.as_str() {
@@ -56,12 +57,13 @@ fn main() -> Result<(), String> {
             }
             "--view" => {
                 i += 1;
-                app.view = match args.get(i).map(String::as_str) {
+                let view = match args.get(i).map(String::as_str) {
                     Some("activities") => mkperth_ui_egui::View::Activities,
                     Some("resources") => mkperth_ui_egui::View::Resources,
                     Some("network") => mkperth_ui_egui::View::Network,
                     _ => return Err("--view activities|resources|network".into()),
                 };
+                app.open_view(view);
             }
             "--cmd" => {
                 // A command run first: `--cmd 'resource.add={"name":"Ana"}'`.
@@ -79,6 +81,7 @@ fn main() -> Result<(), String> {
                 let day = args.get(i).and_then(|d| mkperth_ui_egui::Date::parse(d)).ok_or("--today YYYY-MM-DD")?;
                 app.services.today = Some(Box::new(move || Some(day)));
             }
+            "--code" => app.code = true,
             "--compact" => app.options.compact = true,
             "--table-width" => {
                 i += 1;
@@ -123,6 +126,11 @@ fn main() -> Result<(), String> {
                 i += 1;
                 let code = args.get(i).ok_or("--lang needs a code")?;
                 mkperth_ui_egui::i18n::set(mkperth_ui_egui::i18n::Lang::from_code(code).ok_or("--lang: en or pt-BR")?);
+            }
+            "--type" => {
+                // Typed at the end of the project's text (with `--code`).
+                i += 1;
+                typed = Some(args.get(i).ok_or("--type needs text")?.replace("\\n", "\n"));
             }
             "--click" => {
                 i += 1;
@@ -190,6 +198,12 @@ fn main() -> Result<(), String> {
             .ok_or(format!("--click: nothing is named {label:?}"))?
             .click();
         harness.run_steps(3);
+    }
+    if let Some(text) = typed {
+        harness.get_by_role(egui::Role::MultilineTextInput).focus();
+        harness.run_steps(2);
+        harness.get_by_role(egui::Role::MultilineTextInput).type_text(&text);
+        harness.run_steps(4);
     }
     let image = harness.render().map_err(|e| e.to_string())?;
     image.save(&out).map_err(|e| e.to_string())?;

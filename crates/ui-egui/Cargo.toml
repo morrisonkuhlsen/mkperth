@@ -10,7 +10,8 @@ workspace = true
 
 [dependencies]
 mkperth-engine = { workspace = true }
-egui = { workspace = true }
+# experimental: the theme hook the text boxes' look goes through (theme.rs).
+egui = { workspace = true, features = ["experimental"] }
 png = { workspace = true }
 skrifa = { workspace = true }
 serde_json = { workspace = true }

@@ -52,9 +52,7 @@ impl PerthApp {
 
     pub(crate) fn levelling_pane(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        if theme::pane_header(ui, Icon::Level, &tr!("pane-levelling"), &tr!("pane-levelling-tip"), |ui| {
-            icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
-        }) {
+        if theme::pane_header(ui, &tr!("pane-levelling"), &tr!("pane-levelling-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let p = &self.session.project;

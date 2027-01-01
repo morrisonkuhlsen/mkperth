@@ -56,9 +56,7 @@ fn day_periods(c: &Calendar) -> Vec<Period> {
 
 impl PerthApp {
     pub(crate) fn calendars_pane(&mut self, ui: &mut egui::Ui) {
-        if theme::pane_header(ui, Icon::Calendar, &tr!("pane-calendars"), &tr!("pane-calendars-tip"), |ui| {
-            icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
-        }) {
+        if theme::pane_header(ui, &tr!("pane-calendars"), &tr!("pane-calendars-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let p = &self.session.project;
@@ -122,15 +120,17 @@ impl PerthApp {
                 }
             });
 
-            // The week: seven toggles sharing the width.
+            // The week: seven toggles sharing the width evenly without overflowing the pane.
             theme::section(ui, &tr!("calendar-week"));
             ui.horizontal(|ui| {
                 let gap = 3.0;
                 ui.spacing_mut().item_spacing.x = gap;
+                ui.spacing_mut().button_padding = egui::vec2(2.0, 4.0);
                 let width = ((ui.available_width() - 6.0 * gap) / 7.0).floor().max(24.0);
                 for day in 0..7 {
                     let on = calendar.week.get(day).copied().unwrap_or(false);
-                    if ui.add_sized(egui::vec2(width, 24.0), egui::Button::selectable(on, tr!(&format!("weekday-{}", day + 1)))).clicked() {
+                    let text = egui::RichText::new(tr!(&format!("weekday-{}", day + 1))).size(11.5);
+                    if ui.add_sized(egui::vec2(width, 24.0), egui::Button::selectable(on, text)).clicked() {
                         let mut week = calendar.week;
                         if let Some(d) = week.get_mut(day) {
                             *d = !on;
@@ -180,7 +180,7 @@ impl PerthApp {
                     }
                 }
                 theme::row(ui, &tr!("notes-date"), |ui, label| {
-                    if let Some(d) = date_field(ui, egui::Id::unique(id), label, *field, 96.0) {
+                    if let Some(d) = date_field(ui, egui::Id::unique(id), label, *field, 104.0) {
                         *field = d;
                     }
                     if ui.add_enabled(field.is_some(), egui::Button::new(tr!("notes-add"))).clicked()

@@ -1,11 +1,12 @@
-//! The top of the window, quiet as Pearl's: a slim title bar (AutoSave, undo and redo on the
-//! left, the mark and the project's name in the middle, Schedule, presenting, theme and search on
-//! the right), a row of menus (File, Edit, Project, View) and one row of small single-colour icons
-//! in groups parted by hairlines, all on the window's surface. Buttons only report what was asked
-//! for; the app acts through the session.
+//! The top of the window: one slim title bar (the mark and the menus on the left, the project's
+//! name in the middle, undo, redo, Schedule, presenting, theme and search on the right), and the
+//! bar of tools under the centre's tabs: where the selected activity is in the project, then a
+//! few single-colour icons. Buttons only report what was asked for; the app acts through the
+//! session. Everything here is also a command of the palette.
 
 use crate::View;
 use crate::icons::{self, Icon};
+use crate::palette::Command;
 use crate::theme::Tokens;
 use egui::emath::GuiRounding as _;
 use egui::{Key, KeyboardShortcut, Modifiers};
@@ -25,6 +26,8 @@ pub(crate) enum Action {
     CriticalOnly,
     LateBars,
     Table,
+    /// The project as text, in the table's place.
+    Code,
     Links,
     /// `project.options`' parameters.
     Options(serde_json::Value),
@@ -34,6 +37,12 @@ pub(crate) enum Action {
     Theme(egui::ThemePreference),
     ToggleToolbar,
     Search,
+    /// The command palette.
+    Palette,
+    /// The Outline, docked at the left.
+    Outline,
+    /// The calculation folded to its header, or opened.
+    Calculation,
     Calendars,
     /// The chosen activities tied one after another, or untied.
     Link,
@@ -99,6 +108,8 @@ pub(crate) struct State<'a> {
     pub compact: bool,
     pub links: bool,
     pub table_hidden: bool,
+    /// The project's text is in the table's place.
+    pub code: bool,
     pub float_kind: FloatKind,
     pub critical_by: CriticalBy,
     pub data_date: Option<Date>,
@@ -117,13 +128,12 @@ pub(crate) struct State<'a> {
     /// Today is known, to go to.
     pub today: bool,
     pub toolbar_hidden: bool,
+    /// Where the selected activity is: the summaries above it, itself.
+    pub path: &'a [String],
 }
 
-/// The title bar, the menus' row and the toolbar's: together with the hairline under them, the
-/// chrome is 110 points high.
-const TITLE_HEIGHT: f32 = 36.0;
-const MENU_HEIGHT: f32 = 30.0;
-const TOOLBAR_HEIGHT: f32 = 43.0;
+/// The title bar's height.
+pub(crate) const TITLE_HEIGHT: f32 = 34.0;
 /// Corners of the hover tints on the menus and the toolbar's buttons.
 const ROUND: f32 = crate::theme::RADIUS as f32;
 
@@ -131,75 +141,49 @@ const ROUND: f32 = crate::theme::RADIUS as f32;
 pub(crate) const PRESENT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
 /// A comment on the selected activity, as spreadsheets have it.
 pub(crate) const COMMENT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::M);
+pub(crate) const PALETTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::P);
+pub(crate) const OUTLINE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::B);
+pub(crate) const CODE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+pub(crate) const CALCULATION: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::J);
 pub(crate) const TOGGLE_TOOLBAR: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F1);
 
-/// A small square icon button with an accessible name and a tip; clicks count only when enabled.
-/// `on` marks a toggle that is on.
+/// A small icon button with an accessible name and a tip; clicks count only when enabled. `on`
+/// marks a toggle that is on: its icon in the accent.
 fn tool(ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str, enabled: bool, on: bool) -> bool {
-    tool_response(ui, icon, name, tip, enabled, on, false).clicked() && enabled
+    tool_response(ui, icon, name, tip, enabled, on).clicked() && enabled
 }
 
-/// A [`tool`] drawn in one quiet colour, as the title bar's are.
-fn quiet_tool(ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str, enabled: bool) -> bool {
-    tool_response(ui, icon, name, tip, enabled, false, true).clicked() && enabled
-}
-
-fn tool_response(ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str, enabled: bool, on: bool, mono: bool) -> egui::Response {
+pub(crate) fn tool_response(ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str, enabled: bool, on: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, name));
-    if on {
-        ui.painter().rect_filled(rect, ROUND, t.accent_soft);
-    } else if enabled && response.hovered() {
+    let lit = enabled && response.hovered();
+    if lit {
         ui.painter().rect_filled(rect, ROUND, if response.is_pointer_button_down_on() { t.pressed } else { t.hover });
     }
-    let mut painter = ui.painter().clone();
-    if !enabled {
-        painter.set_opacity(0.4);
-    }
-    // In the text's colour, the action part in its family's ink, as the house's toolbars draw
-    // them; snapped to whole pixels, so their one-pixel lines stay sharp.
-    let square = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)).round_to_pixels(ui.pixels_per_point());
-    if mono {
-        icons::paint_mono(&painter, square, icon, t.text_dim);
+    let ink = if !enabled {
+        t.text_dim.gamma_multiply(0.4)
+    } else if on {
+        t.accent
+    } else if lit {
+        t.text
     } else {
-        icons::paint_in(&painter, square, icon, &t, t.text);
-    }
+        t.text_dim
+    };
+    // Snapped to whole pixels, so the icons' one-pixel lines stay sharp.
+    let square = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)).round_to_pixels(ui.pixels_per_point());
+    icons::paint_mono(ui.painter(), square.shrink(1.0), icon, ink);
     response.on_hover_text(tip)
 }
 
 /// The zooms offered, in percent.
 pub(crate) const ZOOMS: [u32; 9] = [50, 75, 90, 100, 110, 125, 150, 175, 200];
 
-/// A hairline between the toolbar's groups.
-fn divider(ui: &mut egui::Ui) {
+/// The space and subtle hairline that parts the toolbar's groups.
+fn gap(ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    ui.add_space(6.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 18.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, t.header_line);
-    ui.add_space(6.0);
-}
-
-/// A filled accent button with an icon and text, for a pane's one main action.
-pub(crate) fn accent_button(ui: &mut egui::Ui, icon: Icon, text: &str) -> egui::Response {
-    accent(ui, icon, text, 26.0, ROUND)
-}
-
-/// The accent button at `height` with corners of `round`.
-fn accent(ui: &mut egui::Ui, icon: Icon, text: &str, height: f32, round: f32) -> egui::Response {
-    let t = Tokens::get(ui.ctx());
-    let ink = crate::theme::on_accent(&t);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(13.0), ink);
-    let pad = (height / 2.0).max(10.0);
-    let size = egui::vec2(galley.size().x + 2.0 * pad + 16.0, height);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
-    let fill = if response.hovered() { t.accent.gamma_multiply(0.85) } else { t.accent };
-    ui.painter().rect_filled(rect, round, fill);
-    let icon_center = egui::pos2(rect.left() + pad + 5.0, rect.center().y);
-    icons::paint_mono(ui.painter(), egui::Rect::from_center_size(icon_center, egui::vec2(12.0, 12.0)), icon, ink);
-    ui.painter().galley(egui::pos2(rect.left() + pad + 16.0, rect.center().y - galley.size().y / 2.0), galley, ink);
-    response
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 14.0), egui::Sense::hover());
+    ui.painter().vline(rect.center().x.round() + 0.5, rect.y_range(), egui::Stroke::new(1.0, t.border.gamma_multiply(0.85)));
 }
 
 /// Hover tints without an edge, rounded: the look of the header's and the toolbar's controls.
@@ -213,31 +197,14 @@ fn quiet(ui: &mut egui::Ui) {
     widgets.inactive.bg_fill = egui::Color32::TRANSPARENT;
 }
 
-/// An on/off switch: its name, then a pill with a knob; a click on either turns it.
-fn switch(ui: &mut egui::Ui, on: bool, name: &str) -> egui::Response {
-    let t = Tokens::get(ui.ctx());
-    let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(12.5), t.text_dim);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 8.0 + 30.0, 18.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
-    let painter = ui.painter();
-    painter.galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, t.text_dim);
-    let r = egui::Rect::from_min_size(egui::pos2(rect.right() - 30.0, rect.center().y - 8.0), egui::vec2(30.0, 16.0));
-    // A switch reads as a switch by its pill and round knob.
-    painter.rect_filled(r, 8.0, if on { t.accent } else { egui::Color32::TRANSPARENT });
-    painter.rect_stroke(r, 8.0, egui::Stroke::new(1.0, if on { t.accent } else { t.text_dim }), egui::StrokeKind::Inside);
-    let knob = if on { egui::pos2(r.right() - 8.0, r.center().y) } else { egui::pos2(r.left() + 8.0, r.center().y) };
-    painter.circle_filled(knob, 5.0, if on { egui::Color32::WHITE } else { t.text_dim });
-    response
-}
-
-/// The title bar: AutoSave, undo and redo on the left; the mark and the project's name in the
-/// middle, its saved state after it in a quieter grey; Schedule, presenting, theme and search on
-/// the right. Under it, the menus' row. It is the window's title bar too: drag it to move the
-/// window, double-click it to maximize or restore.
+/// The title bar: the mark and the menus on the left; the project's name in the middle, its saved
+/// state after it in a quieter grey; the actions of every view on the right. It is the window's
+/// title bar too: drag it to move the window, double-click it to maximize or restore.
 pub(crate) fn header(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     let t = Tokens::get(ui.ctx());
     let mut action = None;
     let (rect, background) = ui.allocate_exact_size(egui::vec2(ui.available_width(), TITLE_HEIGHT), egui::Sense::click_and_drag());
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, t.border));
     if background.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -248,28 +215,24 @@ pub(crate) fn header(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     let mut row =
         ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(10.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     quiet(&mut row);
-    row.spacing_mut().item_spacing.x = 2.0;
-    let tip = if state.autosave { tr!("autosave-on-tip") } else { tr!("autosave-off-tip") };
-    if switch(&mut row, state.autosave, &tr!("autosave")).on_hover_text(tip).clicked() {
-        action = Some(Action::ToggleAutoSave);
-    }
-    row.add_space(8.0);
-    let undo = state.undo.map_or_else(|| tr!("nothing-to-undo"), |l| tr!("undo-named", what = l));
-    if quiet_tool(&mut row, Icon::Undo, &tr!("undo"), &undo, state.undo.is_some()) {
-        action = Some(Action::Undo);
-    }
-    let redo = state.redo.map_or_else(|| tr!("nothing-to-redo"), |l| tr!("redo-named", what = l));
-    if quiet_tool(&mut row, Icon::Redo, &tr!("redo"), &redo, state.redo.is_some()) {
-        action = Some(Action::Redo);
+    row.spacing_mut().item_spacing.x = 0.0;
+    icons::show(&mut row, Icon::Mark, 16.0);
+    row.add_space(6.0);
+    if let Some(a) = menus(&mut row, state) {
+        action = Some(a);
     }
     let left_end = row.min_rect().right();
     let right_start = row
         .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if quiet_tool(ui, Icon::Search, &tr!("search"), &tr!("search-tip"), true) {
+            let tip = format!("{} ({})", tr!("palette"), ui.ctx().format_shortcut(&PALETTE));
+            if tool(ui, Icon::List, &tr!("palette"), &tip, true, false) {
+                action = Some(Action::Palette);
+            }
+            if tool(ui, Icon::Search, &tr!("search"), &tr!("search-tip"), true, false) {
                 action = Some(Action::Search);
             }
-            let theme = tool_response(ui, Icon::Contrast, &tr!("theme"), &tr!("theme-tip"), true, false, true);
+            let theme = tool_response(ui, Icon::Contrast, &tr!("theme"), &tr!("theme-tip"), true, false);
             if theme.clicked() {
                 action = Some(Action::Theme(if t.dark { egui::ThemePreference::Light } else { egui::ThemePreference::Dark }));
             }
@@ -279,25 +242,33 @@ pub(crate) fn header(ui: &mut egui::Ui, state: &State) -> Option<Action> {
                 }
             });
             let tip = format!("{} ({})", tr!("present-tip"), ui.ctx().format_shortcut(&PRESENT));
-            if quiet_tool(ui, Icon::Present, &tr!("present"), &tip, true) {
+            if tool(ui, Icon::Present, &tr!("present"), &tip, true, false) {
                 action = Some(Action::Present);
             }
             let tip = format!("{} (F9)", tr!("schedule-tip"));
-            if quiet_tool(ui, Icon::Run, &tr!("schedule"), &tip, true) {
+            if tool(ui, Icon::Run, &tr!("schedule"), &tip, true, false) {
                 action = Some(Action::Schedule);
+            }
+            ui.add_space(8.0);
+            let redo = state.redo.map_or_else(|| tr!("nothing-to-redo"), |l| tr!("redo-named", what = l));
+            if tool(ui, Icon::Redo, &tr!("redo"), &redo, state.redo.is_some(), false) {
+                action = Some(Action::Redo);
+            }
+            let undo = state.undo.map_or_else(|| tr!("nothing-to-undo"), |l| tr!("undo-named", what = l));
+            if tool(ui, Icon::Undo, &tr!("undo"), &undo, state.undo.is_some(), false) {
+                action = Some(Action::Undo);
             }
             // The hidden toolbar comes back from here.
             if state.toolbar_hidden {
                 let tip = format!("{} ({})", tr!("toolbar-show"), ui.ctx().format_shortcut(&TOGGLE_TOOLBAR));
-                if quiet_tool(ui, Icon::ChevronDown, &tr!("toolbar-show"), &tip, true) {
+                if tool(ui, Icon::ChevronDown, &tr!("toolbar-show"), &tip, true, false) {
                     action = Some(Action::ToggleToolbar);
                 }
             }
             ui.min_rect().left()
         })
         .inner;
-    // The name in the middle, cut with "…" so it never runs under the controls on either side;
-    // the mark goes with it where there is room, the saved state after it.
+    // The name in the middle, cut with "…" so it never runs under the controls on either side.
     let status = if state.modified {
         Some(tr!("doc-unsaved"))
     } else if state.has_file {
@@ -305,35 +276,18 @@ pub(crate) fn header(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     } else {
         None
     };
-    const MARK: f32 = 18.0;
     let painter = ui.painter();
     let status = status.map(|s| painter.layout_no_wrap(s, egui::FontId::proportional(12.0), t.text_dim));
     let status_width = status.as_ref().map_or(0.0, |g| g.size().x + 10.0);
     let half = (rect.center().x - left_end).min(right_start - rect.center().x) - 16.0;
-    let mut job = egui::text::LayoutJob::simple_singleline(state.name.to_string(), egui::FontId::proportional(13.5), t.text);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((2.0 * half - MARK - 8.0 - status_width).max(0.0));
+    let mut job = egui::text::LayoutJob::simple_singleline(state.name.to_string(), egui::FontId::proportional(12.5), t.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((2.0 * half - status_width).max(0.0));
     let name = painter.layout_job(job);
-    let whole = MARK + 8.0 + name.size().x + status_width;
-    let left = rect.center().x - whole / 2.0;
-    if half > MARK {
-        icons::paint(painter, egui::Rect::from_min_size(egui::pos2(left, rect.center().y - MARK / 2.0), egui::vec2(MARK, MARK)), Icon::Mark, &t);
-    }
-    let name_pos = egui::pos2(left + MARK + 8.0, rect.center().y - name.size().y / 2.0);
-    let name_right = name_pos.x + name.size().x;
-    // Strong by drawing twice, half a point apart: the built-in fonts have no bold face.
-    painter.galley(name_pos, name.clone(), t.text);
-    painter.galley(name_pos + egui::vec2(0.4, 0.0), name, t.text);
+    let left = (rect.center().x - (name.size().x + status_width) / 2.0).round();
+    let right = left + name.size().x;
+    painter.galley(egui::pos2(left, rect.center().y - name.size().y / 2.0), name, t.text);
     if let Some(status) = status {
-        painter.galley(egui::pos2(name_right + 10.0, rect.center().y - status.size().y / 2.0), status, t.text_dim);
-    }
-    // The menus' row.
-    let (menu_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), MENU_HEIGHT), egui::Sense::hover());
-    let mut menus_row = ui
-        .new_child(egui::UiBuilder::new().max_rect(menu_rect.shrink2(egui::vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    quiet(&mut menus_row);
-    menus_row.spacing_mut().item_spacing.x = 0.0;
-    if let Some(a) = menus(&mut menus_row, state) {
-        action = Some(a);
+        painter.galley(egui::pos2(right + 10.0, rect.center().y - status.size().y / 2.0), status, t.text_dim);
     }
     action
 }
@@ -341,8 +295,8 @@ pub(crate) fn header(ui: &mut egui::Ui, state: &State) -> Option<Action> {
 /// A name in the menus' row: its text, a soft tint under the pointer or while its menu is open.
 fn top_label(ui: &mut egui::Ui, name: &str, color: egui::Color32, open: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(13.0), color);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 18.0, 24.0), egui::Sense::click());
+    let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(12.5), color);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 16.0, 22.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     if open || response.hovered() {
         ui.painter().rect_filled(rect, ROUND, if response.is_pointer_button_down_on() || open { t.pressed } else { t.hover });
@@ -357,6 +311,11 @@ fn menu(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
     let t = Tokens::get(ui.ctx());
     let response = top_label(ui, name, t.text_dim, false);
     egui::Popup::menu(&response).show(|ui| {
+        // Restore crisp borders for checkboxes and radio circles inside popups while keeping
+        // menu action rows frameless until hovered.
+        let base = ui.ctx().style_of(ui.ctx().theme());
+        ui.visuals_mut().widgets = base.visuals.widgets.clone();
+        ui.visuals_mut().button_frame = false;
         ui.set_min_width(230.0);
         add(ui);
     });
@@ -380,10 +339,9 @@ fn check(ui: &mut egui::Ui, on: bool, text: &str) -> bool {
 fn menus(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     let mut action = None;
     let mut set = |a: Action| action = Some(a);
-    // File opens the backstage, as office suites do; its items live there. It is in the accent,
-    // as Pearl's.
+    // File opens the backstage; its items live there.
     let t = Tokens::get(ui.ctx());
-    if top_label(ui, &tr!("file"), t.accent, state.backstage).clicked() {
+    if top_label(ui, &tr!("file"), t.text_dim, state.backstage).clicked() {
         set(Action::Backstage);
     }
     menu(ui, &tr!("menu-edit"), |ui| {
@@ -454,8 +412,25 @@ fn menus(ui: &mut egui::Ui, state: &State) -> Option<Action> {
         if ui.radio(state.view == View::Network, tr!("network-view")).on_hover_text(tr!("network-view-tip")).clicked() {
             set(Action::View(View::Network));
         }
-        if check(ui, !state.table_hidden, &tr!("activity-table")) {
+        if check(ui, !state.table_hidden && !state.code, &tr!("activity-table")) {
             set(Action::Table);
+        }
+        if ui
+            .add(egui::Button::selectable(state.code, tr!("code-view")).shortcut_text(ui.ctx().format_shortcut(&CODE)))
+            .on_hover_text(tr!("code-view-tip"))
+            .clicked()
+        {
+            set(Action::Code);
+        }
+        ui.separator();
+        if item(ui, &tr!("palette"), Some(PALETTE), true) {
+            set(Action::Palette);
+        }
+        if item(ui, &tr!("pane-outline"), Some(OUTLINE), true) {
+            set(Action::Outline);
+        }
+        if item(ui, &tr!("pane-calculation"), Some(CALCULATION), true) {
+            set(Action::Calculation);
         }
         ui.separator();
         if check(ui, state.critical_only, &tr!("critical-only")) {
@@ -571,115 +546,6 @@ fn font_sizes(ui: &mut egui::Ui, state: &State) -> Option<crate::fonts::FontChoi
     chosen
 }
 
-/// A text field in the toolbar, as tall as its drop-downs: the input's colour in a hairline
-/// frame with soft corners.
-fn field<R>(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    // A place of the drop-downs' height: in a row centred on its height, a frame would stretch to it.
-    let place = egui::vec2(ui.available_width(), 22.0);
-    ui.allocate_ui_with_layout(place, egui::Layout::left_to_right(egui::Align::Center), |ui| field_frame(ui, t, add)).inner
-}
-
-fn field_frame<R>(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(t.input_bg)
-        .stroke(egui::Stroke::new(1.0, t.header_line))
-        .corner_radius(ROUND)
-        .inner_margin(egui::Margin::symmetric(4, 1))
-        .show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = 20.0;
-            let visuals = &mut ui.visuals_mut().widgets;
-            for w in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active] {
-                w.bg_stroke = egui::Stroke::NONE;
-                w.bg_fill = egui::Color32::TRANSPARENT;
-                w.weak_bg_fill = egui::Color32::TRANSPARENT;
-            }
-            ui.visuals_mut().extreme_bg_color = egui::Color32::TRANSPARENT;
-            ui.spacing_mut().button_padding = egui::vec2(0.0, 0.0);
-            add(ui)
-        })
-        .inner
-}
-
-/// A field with a drop-down in the toolbar, as Pearl's: its value on the input's colour in a
-/// hairline frame, a small chevron; a click opens `contents` under it.
-pub(crate) fn drop_down<R>(
-    ui: &mut egui::Ui,
-    text: &str,
-    name: &str,
-    tip: &str,
-    width: f32,
-    contents: impl FnOnce(&mut egui::Ui) -> Option<R>,
-) -> Option<R> {
-    let t = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
-    let fill = if response.is_pointer_button_down_on() {
-        t.pressed
-    } else if response.hovered() {
-        t.hover
-    } else {
-        t.input_bg
-    };
-    ui.painter().rect(rect, ROUND, fill, egui::Stroke::new(1.0, t.header_line), egui::StrokeKind::Inside);
-    let painter = ui.painter().with_clip_rect(rect.shrink2(egui::vec2(4.0, 0.0)).intersect(ui.clip_rect()));
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(12.5), t.text);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width - 28.0);
-    let galley = painter.layout_job(job);
-    painter.galley(egui::pos2(rect.left() + 7.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
-    let chevron = egui::Rect::from_center_size(egui::pos2(rect.right() - 10.0, rect.center().y), egui::vec2(9.0, 9.0));
-    icons::paint_mono(ui.painter(), chevron, Icon::ChevronDown, t.text_dim);
-    let response = response.on_hover_text(tip);
-    egui::Popup::menu(&response).show(contents).and_then(|r| r.inner)
-}
-
-/// The toolbar's font, as spreadsheets have it: the typeface as a drop-down, then the size
-/// between a minus and a plus, a box that takes a size typed or opens the usual ones.
-fn font_tools(ui: &mut egui::Ui, state: &State) -> Option<crate::fonts::FontChoice> {
-    let t = Tokens::get(ui.ctx());
-    let now = state.font;
-    let shown = now.family.clone().unwrap_or_else(|| tr!("font-default-short"));
-    let name = tr!("font-family-named", name = shown.as_str());
-    let mut chosen = drop_down(ui, &shown, &name, &tr!("font-family-tip"), 120.0, |ui| font_families(ui, state));
-    ui.add_space(6.0);
-    let with = |size: u8| (size != now.size).then(|| crate::fonts::FontChoice { size: crate::fonts::clamp_size(size), ..now.clone() });
-    if tool(ui, Icon::Minus, &tr!("font-smaller"), &tr!("font-smaller"), now.size > crate::fonts::MIN_SIZE, false) {
-        chosen = with(now.size.saturating_sub(1));
-    }
-    // The size: typed and kept on Enter, or picked from the usual ones under it.
-    let key = egui::Id::unique("toolbar-font-size");
-    let mut text = ui.data(|d| d.get_temp::<(u8, String)>(key)).filter(|(was, _)| *was == now.size).map_or(now.size.to_string(), |(_, t)| t);
-    let label = tr!("font-size");
-    let response = field(ui, &t, |ui| {
-        ui.add(egui::TextEdit::singleline(&mut text).desired_width(24.0).align(egui::Align2::CENTER_CENTER).frame(egui::Frame::NONE))
-    });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &label));
-    if response.lost_focus() {
-        if let Ok(n) = text.trim().parse::<u8>() {
-            chosen = with(n);
-        }
-        ui.data_mut(|d| d.remove::<(u8, String)>(key));
-    } else if response.changed() {
-        let typed = text.clone();
-        ui.data_mut(|d| d.insert_temp(key, (now.size, typed)));
-    }
-    let picked = egui::Popup::menu(&response).width(48.0).show(|ui| {
-        let mut picked = None;
-        for size in crate::fonts::SIZES {
-            if ui.selectable_label(size == now.size, size.to_string()).clicked() {
-                picked = Some(size);
-            }
-        }
-        picked
-    });
-    if let Some(size) = picked.and_then(|r| r.inner) {
-        chosen = with(size);
-    }
-    if tool(ui, Icon::Plus, &tr!("font-larger"), &tr!("font-larger"), now.size < crate::fonts::MAX_SIZE, false) {
-        chosen = with(now.size.saturating_add(1));
-    }
-    chosen
-}
-
 /// Light, dark or the system's.
 fn themes(ui: &mut egui::Ui) -> Option<egui::ThemePreference> {
     let current = ui.ctx().options(|o| o.theme_preference);
@@ -749,63 +615,172 @@ fn scheduling_options(ui: &mut egui::Ui, state: &State) -> Option<serde_json::Va
     chosen
 }
 
-/// The toolbar: the font, the activities, what the chart shows, the time scale, levelling and
-/// the data date, as small single-colour icons in one row on the window's surface, groups parted
-/// by hairlines, with no band or edge of its own. Nothing when hidden.
+/// Every action of the window that can be taken now, for the palette.
+pub(crate) fn commands(ctx: &egui::Context, state: &State) -> Vec<Command> {
+    let key = |modifiers, key| ctx.format_shortcut(&KeyboardShortcut::new(modifiers, key));
+    let none = String::new;
+    let (file, edit, project, view) = (tr!("file"), tr!("menu-edit"), tr!("menu-project"), tr!("menu-view"));
+    let all = [
+        (&project, tr!("schedule"), key(Modifiers::NONE, Key::F9), true, Action::Schedule),
+        (&edit, tr!("add-activity"), key(Modifiers::NONE, Key::Insert), true, Action::AddActivity),
+        (&edit, tr!("delete-activity"), key(Modifiers::NONE, Key::Delete), state.selected, Action::DeleteActivity),
+        (&edit, tr!("link-activities"), none(), state.chosen >= 2, Action::Link),
+        (&edit, tr!("unlink-activities"), none(), state.chosen >= 2, Action::Unlink),
+        (&edit, tr!("indent"), none(), state.selected, Action::Indent),
+        (&edit, tr!("outdent"), none(), state.nested, Action::Outdent),
+        (&edit, tr!("comment-tool"), ctx.format_shortcut(&COMMENT), state.selected, Action::Comment),
+        (&edit, tr!("undo"), key(Modifiers::COMMAND, Key::Z), state.undo.is_some(), Action::Undo),
+        (&edit, tr!("redo"), key(Modifiers::COMMAND, Key::Y), state.redo.is_some(), Action::Redo),
+        (&view, tr!("activities-view"), none(), true, Action::View(View::Activities)),
+        (&view, tr!("resources-view"), none(), true, Action::View(View::Resources)),
+        (&view, tr!("network-view"), none(), true, Action::View(View::Network)),
+        (&view, tr!("pane-outline"), ctx.format_shortcut(&OUTLINE), true, Action::Outline),
+        (&view, tr!("pane-calculation"), ctx.format_shortcut(&CALCULATION), true, Action::Calculation),
+        (&view, tr!("activity-table"), none(), true, Action::Table),
+        (&view, tr!("code-view"), ctx.format_shortcut(&CODE), true, Action::Code),
+        (&view, tr!("filters"), none(), true, Action::Search),
+        (&view, tr!("critical-only"), none(), true, Action::CriticalOnly),
+        (&view, tr!("late-bars"), none(), true, Action::LateBars),
+        (&view, tr!("links"), none(), true, Action::Links),
+        (&view, tr!("baseline-bars"), none(), true, Action::BaselineBars),
+        (&view, tr!("stripes"), none(), true, Action::Stripes),
+        (&view, tr!("compact-rows"), none(), true, Action::Compact),
+        (&view, tr!("time-wider"), none(), true, Action::TimeScale(1)),
+        (&view, tr!("time-narrower"), none(), true, Action::TimeScale(-1)),
+        (&view, tr!("time-fit"), none(), !state.fitted, Action::TimeScale(0)),
+        (&view, tr!("go-today"), none(), state.today, Action::Today),
+        (&view, tr!("go-selected"), none(), state.selected, Action::Locate),
+        (&view, tr!("theme-light"), none(), true, Action::Theme(egui::ThemePreference::Light)),
+        (&view, tr!("theme-dark"), none(), true, Action::Theme(egui::ThemePreference::Dark)),
+        (&view, tr!("theme-system"), none(), true, Action::Theme(egui::ThemePreference::System)),
+        (&view, tr!("present"), ctx.format_shortcut(&PRESENT), true, Action::Present),
+        (&project, tr!("level-tool"), none(), true, Action::Level),
+        (&project, tr!("pane-calendars"), none(), true, Action::Calendars),
+        (&project, tr!("pane-levelling"), none(), true, Action::Levelling),
+        (&project, tr!("pane-pert"), none(), true, Action::Pert),
+        (&project, tr!("pane-baselines"), none(), true, Action::Baselines),
+        (&project, tr!("pane-costs"), none(), true, Action::Costs),
+        (&project, tr!("pane-budget"), none(), true, Action::Budget),
+        (&project, tr!("pane-earned"), none(), true, Action::EarnedValue),
+        (&project, tr!("pane-codes"), none(), true, Action::Codes),
+        (&project, tr!("pane-organisation"), none(), true, Action::Organisation),
+        (&file, tr!("autosave"), none(), true, Action::ToggleAutoSave),
+    ];
+    all.into_iter()
+        .filter(|(.., enabled, _)| *enabled)
+        .map(|(group, name, shortcut, _, action)| Command { group: group.clone(), name, shortcut, action })
+        .collect()
+}
+
+/// The bar under the centre's tabs: the way down to the selected activity on the left, the tools
+/// on the right as small single-colour icons, groups parted by space. Too narrow for them, they
+/// scroll. Nothing when hidden.
 pub(crate) fn toolbar(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     if state.toolbar_hidden {
         return None;
     }
     let t = Tokens::get(ui.ctx());
     let mut action = None;
-    let (band, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), TOOLBAR_HEIGHT), egui::Sense::hover());
-    let inner = egui::Rect::from_min_max(egui::pos2(band.left() + 10.0, band.top()), egui::pos2(band.right() - 10.0, band.bottom() - 9.0));
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    quiet(&mut row);
-    row.spacing_mut().item_spacing.x = 1.0;
-    let mut go = |ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str, enabled: bool, on: bool, then: Action| {
-        if tool(ui, icon, name, tip, enabled, on) {
-            action = Some(then);
+    let (band, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), crate::theme::BAR), egui::Sense::hover());
+    ui.painter().rect_filled(band, 0.0, t.grid_bg);
+    ui.painter().hline(band.x_range(), band.bottom() - 0.5, egui::Stroke::new(1.0, t.border));
+    let inner = band.shrink2(egui::vec2(8.0, 0.0));
+    // The tools' width as they were last drawn: they keep to the right edge.
+    let key = egui::Id::unique("toolbar-width");
+    let wide = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(720.0);
+    let start = (inner.right() - wide).max(inner.left());
+    path(ui, &t, egui::Rect::from_min_max(inner.min, egui::pos2(start - 16.0, inner.bottom())), state.path);
+    let place = egui::Rect::from_min_max(egui::pos2(start, inner.top()), inner.max);
+    let mut holder = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let bars = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
+    let drawn = egui::ScrollArea::horizontal().id_salt("tools").scroll_bar_visibility(bars).show(&mut holder, |ui| {
+        ui.set_height(inner.height());
+        quiet(ui);
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let mut go = |ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str, enabled: bool, on: bool, then: Action| {
+            // A tool with nothing to act on stays out of the bar.
+            if enabled && tool(ui, icon, name, tip, enabled, on) {
+                action = Some(then);
+            }
+        };
+        match state.view {
+            View::Activities => {
+                let tip = format!("{} ({})", tr!("code-view-tip"), ui.ctx().format_shortcut(&CODE));
+                go(ui, Icon::Code, &tr!("code-view"), &tip, true, state.code, Action::Code);
+                gap(ui);
+                go(ui, Icon::InsertCase, &tr!("add-activity"), &tr!("add-activity-tip"), true, false, Action::AddActivity);
+                go(ui, Icon::Delete, &tr!("delete-activity"), &tr!("delete-activity-tip"), state.selected, false, Action::DeleteActivity);
+                go(ui, Icon::Link, &tr!("link-activities"), &tr!("link-activities-tip"), state.chosen >= 2, false, Action::Link);
+                go(ui, Icon::Unlink, &tr!("unlink-activities"), &tr!("unlink-activities-tip"), state.chosen >= 2, false, Action::Unlink);
+                go(ui, Icon::Outdent, &tr!("outdent"), &tr!("outdent-tip"), state.nested, false, Action::Outdent);
+                go(ui, Icon::Indent, &tr!("indent"), &tr!("indent-tip"), state.selected, false, Action::Indent);
+                let tip = format!("{} ({})", tr!("comment-tool-tip"), ui.ctx().format_shortcut(&COMMENT));
+                go(ui, Icon::Comment, &tr!("comment-tool"), &tip, state.selected, false, Action::Comment);
+                gap(ui);
+                go(ui, Icon::Critical, &tr!("critical-only"), &tr!("critical-only-tip"), true, state.critical_only, Action::CriticalOnly);
+                go(ui, Icon::Gantt, &tr!("late-bars"), &tr!("late-bars-tip"), true, state.late_bars, Action::LateBars);
+                go(ui, Icon::Network, &tr!("links"), &tr!("links-tip"), true, state.links, Action::Links);
+                gap(ui);
+                go(ui, Icon::Minus, &tr!("time-narrower"), &tr!("time-narrower-tip"), true, false, Action::TimeScale(-1));
+                go(ui, Icon::Fit, &tr!("time-fit"), &tr!("time-fit-tip"), true, state.fitted, Action::TimeScale(0));
+                go(ui, Icon::Plus, &tr!("time-wider"), &tr!("time-wider-tip"), true, false, Action::TimeScale(1));
+                go(ui, Icon::Today, &tr!("go-today"), &tr!("go-today-tip"), state.today, false, Action::Today);
+                go(ui, Icon::Locate, &tr!("go-selected"), &tr!("go-selected-tip"), state.selected, false, Action::Locate);
+                gap(ui);
+                go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
+                gap(ui);
+            }
+            View::Network => {
+                go(ui, Icon::InsertCase, &tr!("add-activity"), &tr!("add-activity-tip"), true, false, Action::AddActivity);
+                go(ui, Icon::Delete, &tr!("delete-activity"), &tr!("delete-activity-tip"), state.selected, false, Action::DeleteActivity);
+                let tip = format!("{} ({})", tr!("comment-tool-tip"), ui.ctx().format_shortcut(&COMMENT));
+                go(ui, Icon::Comment, &tr!("comment-tool"), &tip, state.selected, false, Action::Comment);
+                gap(ui);
+                go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
+                gap(ui);
+            }
+            View::Resources => {
+                go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
+                gap(ui);
+            }
         }
-    };
-    let font = font_tools(&mut row, state);
-    divider(&mut row);
-    go(&mut row, Icon::InsertCase, &tr!("add-activity"), &tr!("add-activity-tip"), true, false, Action::AddActivity);
-    go(&mut row, Icon::Delete, &tr!("delete-activity"), &tr!("delete-activity-tip"), state.selected, false, Action::DeleteActivity);
-    go(&mut row, Icon::Link, &tr!("link-activities"), &tr!("link-activities-tip"), state.chosen >= 2, false, Action::Link);
-    go(&mut row, Icon::Unlink, &tr!("unlink-activities"), &tr!("unlink-activities-tip"), state.chosen >= 2, false, Action::Unlink);
-    go(&mut row, Icon::Outdent, &tr!("outdent"), &tr!("outdent-tip"), state.nested, false, Action::Outdent);
-    go(&mut row, Icon::Indent, &tr!("indent"), &tr!("indent-tip"), state.selected, false, Action::Indent);
-    let tip = format!("{} ({})", tr!("comment-tool-tip"), ui.ctx().format_shortcut(&COMMENT));
-    go(&mut row, Icon::Comment, &tr!("comment-tool"), &tip, state.selected, false, Action::Comment);
-    divider(&mut row);
-    go(&mut row, Icon::Critical, &tr!("critical-only"), &tr!("critical-only-tip"), true, state.critical_only, Action::CriticalOnly);
-    go(&mut row, Icon::Gantt, &tr!("late-bars"), &tr!("late-bars-tip"), true, state.late_bars, Action::LateBars);
-    go(&mut row, Icon::Network, &tr!("links"), &tr!("links-tip"), true, state.links, Action::Links);
-    go(&mut row, Icon::Stripes, &tr!("stripes"), &tr!("stripes-tip"), true, state.striped, Action::Stripes);
-    divider(&mut row);
-    go(&mut row, Icon::Minus, &tr!("time-narrower"), &tr!("time-narrower-tip"), true, false, Action::TimeScale(-1));
-    go(&mut row, Icon::Fit, &tr!("time-fit"), &tr!("time-fit-tip"), true, state.fitted, Action::TimeScale(0));
-    go(&mut row, Icon::Plus, &tr!("time-wider"), &tr!("time-wider-tip"), true, false, Action::TimeScale(1));
-    go(&mut row, Icon::Today, &tr!("go-today"), &tr!("go-today-tip"), state.today, false, Action::Today);
-    go(&mut row, Icon::Locate, &tr!("go-selected"), &tr!("go-selected-tip"), state.selected, false, Action::Locate);
-    divider(&mut row);
-    go(&mut row, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
-    divider(&mut row);
-    if let Some(f) = font {
-        action = Some(Action::Font(f));
-    }
-    row.add_space(4.0);
-    let label = row.label(egui::RichText::new(tr!("option-data-date")).size(12.5).color(t.text_dim));
-    row.add_space(6.0);
-    if let Some(d) = field(&mut row, &t, |ui| crate::date_field(ui, egui::Id::unique("data-date"), label.id, state.data_date, 96.0)) {
-        action = Some(Action::Options(serde_json::json!({ "data_date": d.map(|d| d.to_string()) })));
-    }
-    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let tip = format!("{} ({})", tr!("toolbar-hide"), ui.ctx().format_shortcut(&TOGGLE_TOOLBAR));
-        if tool(ui, Icon::ChevronUp, &tr!("toolbar-hide"), &tip, true, false) {
-            action = Some(Action::ToggleToolbar);
+        let label = ui.label(egui::RichText::new(tr!("option-data-date")).size(12.0).color(t.text_dim));
+        ui.add_space(6.0);
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
+        let date = crate::date_field(ui, egui::Id::unique("data-date"), label.id, state.data_date, 102.0);
+        if let Some(d) = date {
+            action = Some(Action::Options(serde_json::json!({ "data_date": d.map(|d| d.to_string()) })));
         }
     });
+    let width = drawn.content_size.x;
+    if (width - wide).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(key, width));
+        ui.ctx().request_repaint();
+    }
     action
+}
+
+/// The way down to the selected activity, each step after a small chevron, the last in the
+/// text's colour; cut with "…" where the room ends.
+fn path(ui: &egui::Ui, t: &Tokens, rect: egui::Rect, steps: &[String]) {
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let mut x = rect.left() + 6.0;
+    for (k, step) in steps.iter().enumerate() {
+        if k > 0 {
+            let chevron = egui::Rect::from_center_size(egui::pos2(x + 8.0, rect.center().y), egui::vec2(7.0, 7.0));
+            icons::paint_mono(&painter, chevron, Icon::ChevronRight, t.text_dim.gamma_multiply(0.7));
+            x += 16.0;
+        }
+        let room = rect.right() - x;
+        if room < 24.0 {
+            return;
+        }
+        let ink = if k + 1 == steps.len() { t.text } else { t.text_dim };
+        let mut job = egui::text::LayoutJob::simple_singleline(step.clone(), egui::FontId::proportional(12.5), ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        let width = galley.size().x;
+        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, ink);
+        x += width;
+    }
 }

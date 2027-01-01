@@ -137,15 +137,30 @@ pub fn show(ui: &mut egui::Ui, session: &Session, view: &mut NetworkView, select
         use mkperth_engine::core::RelationshipType as K;
         let from = if matches!(r.kind, K::StartToStart | K::StartToFinish) { ra.left_center() } else { ra.right_center() };
         let to = if matches!(r.kind, K::FinishToFinish | K::StartToFinish) { rb.right_center() } else { rb.left_center() };
-        let color = if critical(a) && critical(b) { t.red } else { t.text_dim.gamma_multiply(0.7) };
+        let color = if critical(a) && critical(b) { t.red } else { t.text_dim.gamma_multiply(0.65) };
         let mid = (from.x + to.x) / 2.0;
         let bend = if to.x > from.x + 8.0 { mid } else { from.x + 10.0 * z };
-        let points = vec![from, pos2(bend, from.y), pos2(bend, to.y), to];
-        painter.add(egui::Shape::line(points, Stroke::new(1.2, color)));
+        let raw = [from, pos2(bend, from.y), pos2(bend, to.y), to];
+        let mut points = vec![raw[0]];
+        for (p0, (p1, p2)) in raw.iter().zip(raw.iter().skip(1).zip(raw.iter().skip(2))) {
+            let (before, after) = (*p0 - *p1, *p2 - *p1);
+            let round = (5.0 * z).min(before.length() / 2.0).min(after.length() / 2.0);
+            if round > 0.5 {
+                let (a, b) = (*p1 + before.normalized() * round, *p1 + after.normalized() * round);
+                for k in 0..=4 {
+                    let u = k as f32 / 4.0;
+                    points.push(a.lerp(*p1, u).lerp(p1.lerp(b, u), u));
+                }
+            } else {
+                points.push(*p1);
+            }
+        }
         let back = if to.x >= bend { -1.0 } else { 1.0 };
-        let head = 6.0 * z.max(0.6);
+        let head = 5.5 * z.max(0.6);
+        points.push(pos2(to.x + back * head * 0.6, to.y));
+        painter.add(egui::Shape::line(points, Stroke::new(1.2, color)));
         painter.add(egui::Shape::convex_polygon(
-            vec![to, pos2(to.x + back * head, to.y - head * 0.6), pos2(to.x + back * head, to.y + head * 0.6)],
+            vec![to, pos2(to.x + back * head, to.y - head * 0.55), pos2(to.x + back * head, to.y + head * 0.55)],
             color,
             Stroke::NONE,
         ));
@@ -161,12 +176,23 @@ pub fn show(ui: &mut egui::Ui, session: &Session, view: &mut NetworkView, select
         }
         let s = schedule.and_then(|s| s.activities.get(i));
         let on = selected == Some(i);
-        let edge = if critical(i) { t.red } else { t.border };
-        painter.rect_filled(b, 0.0, if on { t.accent_soft } else { t.paper });
-        painter.rect_stroke(b, 0.0, Stroke::new(if on { 2.0 } else { 1.2 }, if on { t.accent } else { edge }), StrokeKind::Inside);
+        let hovered = hover.is_some_and(|p| b.contains(p));
+        let radius = (crate::theme::RADIUS as f32 * z).clamp(1.0, crate::theme::RADIUS as f32);
+        let edge = if critical(i) { t.red.gamma_multiply(0.85) } else { t.border };
+        let fill = if on {
+            t.accent_soft
+        } else if hovered {
+            t.hover
+        } else {
+            t.paper
+        };
+        painter.rect_filled(b, radius, fill);
         if critical(i) {
-            painter.rect_filled(Rect::from_min_size(b.min, vec2(4.0 * z, b.height())), 0.0, t.red);
+            let r = radius.round() as u8;
+            let stripe = Rect::from_min_size(b.min, vec2(4.0 * z, b.height()));
+            painter.rect_filled(stripe, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, t.red);
         }
+        painter.rect_stroke(b, radius, Stroke::new(if on { 1.8 } else { 1.0 }, if on { t.accent } else { edge }), StrokeKind::Inside);
         if z < 0.45 && b.width() > 28.0 {
             // Far out: the ID alone, as large as reads.
             let size = (12.5 * z).max(9.0).min(b.height() * 0.8);
@@ -175,9 +201,8 @@ pub fn show(ui: &mut egui::Ui, session: &Session, view: &mut NetworkView, select
         if z >= 0.45 {
             let font = |size: f32| FontId::proportional(size * z);
             let clip = painter.with_clip_rect(b.shrink(2.0));
-            let left = b.left() + 9.0 * z;
-            clip.text(pos2(left, b.top() + 6.0 * z), Align2::LEFT_TOP, &a.id, font(12.5), t.text);
-            clip.text(pos2(left + 0.5, b.top() + 6.0 * z), Align2::LEFT_TOP, &a.id, font(12.5), t.text);
+            let left = b.left() + 10.0 * z;
+            crate::fonts::strong(&clip, pos2(left, b.top() + 6.0 * z), Align2::LEFT_TOP, &a.id, 12.5 * z, t.text);
             clip.text(pos2(left, b.top() + 23.0 * z), Align2::LEFT_TOP, &a.name, font(11.5), t.text_dim);
             if let Some(s) = s {
                 let dates = format!("{} – {}", show_date(s.early_start), show_date(s.early_finish));
@@ -237,15 +262,20 @@ pub fn show(ui: &mut egui::Ui, session: &Session, view: &mut NetworkView, select
     if response.double_clicked() {
         events.open = hit;
     }
-    // In the corner: nearer, further, and the whole network in view.
+    // In the bottom-right corner so it stays clear of the top row of nodes: zoom, fit, and print.
     let (columns, rows) = (lay.columns, lay.rows);
     let mut bar = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(Rect::from_min_size(pos2(rect.right() - 128.0, rect.top() + 8.0), vec2(120.0, 28.0)))
+            .max_rect(Rect::from_min_size(pos2(rect.right() - 104.0, rect.bottom() - 36.0), vec2(94.0, 28.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     bar.spacing_mut().item_spacing.x = 2.0;
-    let paper = egui::Frame::new().fill(t.paper).stroke(Stroke::new(1.0, t.border)).inner_margin(egui::Margin::same(2));
+    let paper = egui::Frame::new()
+        .fill(t.ribbon)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(crate::theme::RADIUS)
+        .shadow(ui.visuals().popup_shadow)
+        .inner_margin(egui::Margin::same(3));
     paper.show(&mut bar, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;

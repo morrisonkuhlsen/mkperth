@@ -11,21 +11,21 @@ use crate::show_date;
 use crate::theme::Tokens;
 
 /// A row's height, comfortable; compact rows are shorter.
-const ROW: f32 = 32.0;
-const ROW_COMPACT: f32 = 26.0;
-const HEADER: f32 = 44.0;
+const ROW: f32 = 28.0;
+const ROW_COMPACT: f32 = 24.0;
+pub(crate) const HEADER: f32 = 40.0;
 
 /// The table's columns: a message id and a width. The ID and the name are always shown.
 pub const COLUMNS: [(&str, f32); 18] = [
-    ("col-id", 84.0),
-    ("col-name", 230.0),
+    ("col-id", 64.0),
+    ("col-name", 220.0),
     ("col-duration", 60.0),
     ("col-early-start", 84.0),
     ("col-early-finish", 84.0),
     ("col-late-start", 84.0),
     ("col-late-finish", 84.0),
-    ("col-total-float", 72.0),
-    ("col-free-float", 72.0),
+    ("col-total-float", 88.0),
+    ("col-free-float", 88.0),
     ("col-bl-start", 84.0),
     ("col-bl-finish", 84.0),
     ("col-start-variance", 72.0),
@@ -43,8 +43,9 @@ fn numeric(k: usize) -> bool {
     matches!(k, 2 | 7 | 8 | 11..=17)
 }
 
-/// The columns hidden at first: the baseline's, until asked for.
-pub const HIDDEN: [bool; 18] = [false, false, false, false, false, false, false, false, false, true, true, true, true, true, true, true, true, true];
+/// The columns hidden at first, until asked for: the late dates and the free float, the
+/// baseline's and the costs.
+pub const HIDDEN: [bool; 18] = [false, false, false, false, false, true, true, false, true, true, true, true, true, true, true, true, true, true];
 
 /// A table cell that can be edited in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,7 +336,7 @@ pub const MAX_SCALE: f32 = 80.0;
 
 /// The narrowest the table may be dragged (its ID column), and the chart beside it.
 const MIN_TABLE: f32 = 84.0;
-const MIN_CHART: f32 = 120.0;
+pub(crate) const MIN_CHART: f32 = 120.0;
 /// How far an arrow key moves the table's edge.
 const EDGE_STEP: f32 = 8.0;
 
@@ -508,6 +509,12 @@ pub(crate) fn layout(session: &Session, options: &Options) -> (Vec<(usize, usize
 /// Paints the view in the space given. A double click on an ID, a name or a duration edits it in
 /// place: Enter or leaving the cell keeps the text, Esc drops it. Presenting, the table's edge
 /// with the chart stays where it is.
+/// A short column name with its first letter a capital.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
 pub(crate) fn show(
     ui: &mut egui::Ui,
     session: &Session,
@@ -604,39 +611,36 @@ pub(crate) fn show(
     let mut x = header.left();
     for &(k, id, w) in &columns {
         let cell = Rect::from_min_size(pos2(x, header.top()), vec2(w, HEADER));
-        // A column's title is an icon over a short name in small letters, the whole name in its
-        // hint and for screen readers; a code's or a field's column is named with its own name.
+        // A column's title is a short name, the whole one in its hint and for screen readers; a
+        // code's or a field's column is named with its own name.
         let custom = k.checked_sub(COLUMNS.len()).and_then(|n| options.custom_columns.get(n));
-        let (name, short, glyph) = match custom {
-            Some(c @ Custom::Code(_)) => (c.name().to_string(), c.name().to_string(), crate::icons::ColumnGlyph::Code),
-            Some(c @ Custom::Field(_)) => (c.name().to_string(), c.name().to_string(), crate::icons::ColumnGlyph::Field),
-            None => (tr!(id), tr!(&format!("{id}-short")), crate::icons::ColumnGlyph::Own(k)),
+        let (name, short) = match custom {
+            Some(c) => (c.name().to_string(), c.name().to_string()),
+            None if k == 0 => (tr!(id), tr!("col-id-short").to_uppercase()),
+            None => (tr!(id), capital(&tr!(&format!("{id}-short")))),
         };
         // The column the rows are sorted by: a small triangle at its right, up or down.
         let sorted = options.sort.as_ref().filter(|(by, _)| options.sort_key(k).as_ref() == Some(by)).map(|(_, down)| *down);
         // Room at the right for the sort's triangle, or for a figure's margin.
         let room = if sorted.is_some() { 20.0 } else { 9.0 };
         let clip = cell.shrink(1.0).intersect(Rect::from_min_max(header.min, pos2(chart_left - 1.0, header.bottom())));
+        let sortable = options.sort_key(k).is_some();
+        let hovered = sortable && clip.width() > 4.0 && header_response.hover_pos().is_some_and(|p| clip.contains(p));
+        if hovered {
+            painter.rect_filled(clip, 0.0, t.hover.gamma_multiply(0.55));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         let clipped = painter.with_clip_rect(clip);
-        // Figures' titles at the right, over their figures; the others at the left. The names
-        // stand at the foot of the header, with the chart's days.
-        let mut job = egui::text::LayoutJob::single_section(
-            short,
-            egui::TextFormat { font_id: FontId::proportional(10.5), color: t.header_text, extra_letter_spacing: 0.4, ..Default::default() },
-        );
+        // Figures' titles at the right, over their figures; the others at the left.
+        let ink = if hovered || sorted.is_some() { t.text } else { t.header_text };
+        let mut job = egui::text::LayoutJob::simple_singleline(short, FontId::proportional(12.0), ink);
         job.wrap = egui::text::TextWrapping::truncate_at_width((w - room - 6.0).max(1.0));
         let title = painter.layout_job(job);
         let right = x + w - room;
         let x_title = if numeric(k) { right - title.size().x } else { x + 8.0 };
-        clipped.galley(pos2(x_title, header.bottom() - 10.0 - title.size().y / 2.0), title, t.header_text);
-        let icon_size = 15.0;
-        let x_icon = if numeric(k) { right - icon_size } else { x + 8.0 };
-        let icon = Rect::from_min_size(pos2(x_icon, header.top() + 7.0), vec2(icon_size, icon_size));
-        if clip.contains_rect(icon) {
-            crate::icons::column(&clipped, icon, glyph, &t);
-        }
+        clipped.galley(pos2(x_title, header.center().y - title.size().y / 2.0), title, ink);
         if let Some(down) = sorted {
-            let c = pos2(x + w - 9.0, icon.center().y);
+            let c = pos2(x + w - 9.0, header.center().y);
             let (tip, base) = if down { (c.y + 3.0, c.y - 2.0) } else { (c.y - 3.0, c.y + 2.0) };
             clipped.add(egui::Shape::convex_polygon(vec![pos2(c.x - 4.0, base), pos2(c.x + 4.0, base), pos2(c.x, tip)], t.accent, Stroke::NONE));
         }
@@ -698,52 +702,59 @@ pub(crate) fn show(
     // Today, at the middle of its day: on the ruler's days, its number on a red tag.
     let today_x = options.today.map(|d| (d, x_of(d.days(), chart_left) + scale / 2.0));
     let mut month_end = f32::NEG_INFINITY;
+    let mut last_year: Option<i32> = None;
     for k in first_day.max(0)..=last_day.min(days) {
         let Some(d) = Date::from_days(from + k) else { continue };
         let (y, m, day) = d.ymd();
         let xd = x_of(d.days(), chart_left);
         // A month's name at its first day (the first one in view at the left edge), when it
-        // doesn't run into the one before.
+        // doesn't run into the one before. Repeat the year only on January, the first visible
+        // month, marked months, or when the month column is wide enough.
         if day == 1 || k == first_day.max(0) {
             let mark = session.project.month_marks.iter().find(|x| x.month.ymd().0 == y && x.month.ymd().1 == m);
-            let text = match mark.filter(|x| !x.name.is_empty()) {
-                Some(x) => format!("{} {y} · {}", tr!(&format!("month-{m}")), x.name),
-                None => format!("{} {y}", tr!(&format!("month-{m}"))),
-            };
-            // A marked month: its strip of the ruler painted, a line along its foot.
+            let next_date = Date::from_ymd(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1);
+            let next_x = next_date.map(|n| x_of(n.days(), chart_left));
+            let at = if day == 1 { xd } else { xd.max(chart_left) };
+            let span = next_x.map_or(f32::INFINITY, |n| n - at);
+            // A marked month: a line along the foot of its strip of the ruler.
             if let Some(x) = mark {
                 let color = note_color(&x.color, t.red);
                 let first = x.month.days();
-                let next = Date::from_ymd(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1).map_or(first + 31, |n| n.days());
+                let next = next_date.map_or(first + 31, |n| n.days());
                 let strip = Rect::from_min_max(pos2(x_of(first, chart_left), header.top()), pos2(x_of(next, chart_left), header.center().y));
-                chart_header.rect_filled(strip, 0.0, color.gamma_multiply(0.12));
-                chart_header.hline(strip.x_range(), strip.bottom() - 1.0, Stroke::new(1.5, color.gamma_multiply(0.8)));
+                chart_header.hline(strip.x_range(), strip.bottom() - 1.0, Stroke::new(1.5, color.gamma_multiply(0.75)));
             }
-            let galley = chart_header.layout_no_wrap(text, FontId::proportional(12.0), t.header_text);
-            let at = if day == 1 { xd } else { xd.max(chart_left) };
-            if day == 1 {
+            // Only draw the month divider if it won't cut through a preceding month's label.
+            if day == 1 && xd >= month_end - 2.0 {
                 chart_header.vline(xd, header.top()..=header.center().y, Stroke::new(1.0, t.gridline));
             }
+            let month_name = tr!(&format!("month-{m}"));
+            let show_year = last_year != Some(y) || m == 1 || mark.is_some() || span >= 68.0;
+            let text = match mark.filter(|x| !x.name.is_empty()) {
+                Some(x) => format!("{month_name} {y} · {}", x.name),
+                None if show_year => format!("{month_name} {y}"),
+                None => month_name,
+            };
+            let galley = chart_header.layout_no_wrap(text, FontId::proportional(12.0), t.header_text);
             // The name held at the left edge gives way to the next month's when they'd meet.
-            let next = Date::from_ymd(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1).map(|n| x_of(n.days(), chart_left));
-            let crowded = day != 1 && next.is_some_and(|n| n < at + 4.0 + galley.size().x + 8.0);
-            if at + 4.0 > month_end && !crowded {
+            let crowded = day != 1 && next_x.is_some_and(|n| n < at + 4.0 + galley.size().x + 6.0);
+            if at + 4.0 >= month_end && !crowded {
                 month_end = at + 4.0 + galley.size().x + 8.0;
+                last_year = Some(y);
                 chart_header.galley(pos2(at + 4.0, header.top() + 11.0 - galley.size().y / 2.0), galley, t.header_text);
             }
         }
         // Every day when a day is wide; Mondays when a week is.
         let every_day = scale >= 18.0;
         if every_day || (d.weekday().index() == 0 && scale * 7.0 >= 22.0) {
-            chart_header.vline(xd, header.center().y..=header.bottom(), Stroke::new(1.0, t.gridline));
             chart_header.text(pos2(xd + 3.0, header.bottom() - 10.0), Align2::LEFT_CENTER, day.to_string(), FontId::proportional(11.0), t.text_dim);
         }
     }
     if let Some((d, xd)) = today_x {
         let galley = chart_header.layout_no_wrap(d.ymd().2.to_string(), FontId::proportional(10.5), crate::theme::on_accent(&t));
         let tag = Rect::from_center_size(pos2(xd, header.bottom() - 10.0), galley.size() + vec2(8.0, 2.0));
-        chart_header.vline(xd, header.center().y..=tag.top(), Stroke::new(1.0, t.red.gamma_multiply(0.8)));
-        chart_header.rect_filled(tag, 4.0, t.red);
+        chart_header.vline(xd, header.center().y..=tag.top(), Stroke::new(1.0, t.accent.gamma_multiply(0.6)));
+        chart_header.rect_filled(tag, 4.0, t.accent);
         chart_header.galley(tag.center() - galley.size() / 2.0, galley, crate::theme::on_accent(&t));
     }
 
@@ -793,33 +804,31 @@ pub(crate) fn show(
     };
     let position = |i: usize| rows.iter().position(|(r, _)| *r == i);
     // The chart's backdrop, the whole height under the ruler whatever the rows: the days off,
-    // a faint line each week, the bands, the markers, today and the data date. The rows paint
+    // a faint line each month, the bands, the markers, today and the data date. The rows paint
     // over it only where they are chosen or striped.
     let body = Rect::from_min_max(pos2(full.left(), header.bottom() + 1.0), full.max);
     let chart_body = Rect::from_min_max(pos2(chart_left, body.top()), body.max);
     {
         let painter = ui.painter().with_clip_rect(chart_body.intersect(ui.clip_rect()));
         painter.rect_filled(body, 0.0, t.grid_bg);
-        let weekly = scale * 7.0 >= 22.0;
         for k in first_day.max(0)..last_day.min(days) {
             let Some(d) = Date::from_days(from + k) else { continue };
             let xd = x_of(d.days(), chart_left);
             if scale >= 8.0 && !calendar.is_working(d) {
                 painter.rect_filled(Rect::from_min_max(pos2(xd, body.top()), pos2(xd + scale, body.bottom())), 0.0, t.header_bg);
             }
-            if weekly && d.weekday().index() == 0 {
+            if d.ymd().2 == 1 {
                 painter.vline(xd, body.y_range(), Stroke::new(1.0, t.gridline.gamma_multiply(0.7)));
             }
         }
         for b in &session.project.bands {
             let color = note_color(&b.color, t.blue);
             let (l, r) = (x_of(b.from.days(), chart_left), x_of(b.to.days(), chart_left) + scale);
-            painter.rect_filled(Rect::from_min_max(pos2(l, body.top()), pos2(r, body.bottom())), 0.0, color.gamma_multiply(0.10));
-            painter.vline(l, body.y_range(), Stroke::new(1.0, color.gamma_multiply(0.35)));
+            painter.rect_filled(Rect::from_min_max(pos2(l, body.top()), pos2(r, body.bottom())), 0.0, color.gamma_multiply(0.07));
         }
         for m in &session.project.markers {
             let x = x_of(m.date.days(), chart_left) + scale / 2.0;
-            let color = note_color(&m.color, t.orange);
+            let color = note_color(&m.color, t.orange).gamma_multiply(0.8);
             painter.extend(egui::Shape::dashed_line(
                 &[pos2(x, body.top()), pos2(x, body.bottom())],
                 Stroke::new(1.0, color.gamma_multiply(0.8)),
@@ -828,8 +837,8 @@ pub(crate) fn show(
             ));
         }
         if let Some((_, xd)) = today_x {
-            // Today a red dotted line, apart from the markers' dashes.
-            painter.extend(egui::Shape::dotted_line(&[pos2(xd, body.top()), pos2(xd, body.bottom())], t.red.gamma_multiply(0.7), 5.0, 1.0));
+            // Today a hairline in the accent, apart from the markers' dashes and the critical red.
+            painter.vline(xd, body.y_range(), Stroke::new(1.0, t.accent.gamma_multiply(0.55)));
         }
         if let Some(d) = data_date {
             painter.vline(x_of(d.days(), chart_left), body.y_range(), Stroke::new(1.5, t.green.gamma_multiply(0.7)));
@@ -842,11 +851,15 @@ pub(crate) fn show(
     {
         area = area.vertical_scroll_offset((at as f32 - 3.0).max(0.0) * row_h);
     }
+    // Half a bar's height: room is left under it for the baseline's.
+    let bar_half = (row_h - if options.baseline_bars && !baseline.is_empty() { 14.0 } else { 10.0 }) / 2.0;
     area.show_rows(ui, row_h, rows.len(), |ui, range| {
         // In layers: the rows' backgrounds, then the relationship lines, then the cells, bars and
         // names over them.
         let mut first_top = None;
         let mut placed = Vec::with_capacity(range.len());
+        // The bar under the pointer: its relationships light up, as the chosen activity's do.
+        let mut pointed_bar = None;
         // A row's own background: every other one tinted when striped.
         // A summary's a little tinted, so the WBS reads at a glance.
         // Summaries stand out by their bold names alone, as the rows around them are plain.
@@ -970,9 +983,18 @@ pub(crate) fn show(
             let table_part = Rect::from_min_max(rect.min, pos2(chart_left, rect.bottom()));
             let chart_part = Rect::from_min_max(pos2(chart_left, rect.top()), rect.max);
             // The row under the pointer tinted across the table and the chart, as a ruler laid on it.
+            if dragging.is_none()
+                && band.is_none()
+                && let (Some(h), Some(s)) = (response.hover_pos(), schedule.activities.get(i))
+                && h.x > chart_left
+                && h.x >= x_of(s.early_start.days(), chart_left) - 6.0
+                && h.x <= x_of(s.early_finish.days(), chart_left) + scale + 6.0
+            {
+                pointed_bar = Some(i);
+            }
             let hovered = !chosen && response.hovered() && dragging.is_none() && band.is_none();
             let fill = if chosen {
-                t.accent_soft
+                t.chosen
             } else if hovered {
                 plain(n, is_summary(i)).lerp_to_gamma(t.hover, 0.5)
             } else {
@@ -995,12 +1017,15 @@ pub(crate) fn show(
             // A quarter turn clockwise: it reads downwards, its height to the left of `x`.
             names.add(egui::epaint::TextShape::new(pos2(x + galley.size().y + 2.0, y), galley, color).with_angle(std::f32::consts::FRAC_PI_2));
         };
+        // A band's name at the foot, where the chart is emptiest.
         for b in &session.project.bands {
-            turned(x_of(b.from.days(), chart_left) + 3.0, view.top() + 8.0, &b.name, note_color(&b.color, t.text_dim));
+            let color = note_color(&b.color, t.text_dim).gamma_multiply(0.75);
+            let long = names.layout_no_wrap(b.name.clone(), FontId::proportional(11.0), color).size().x;
+            turned(x_of(b.from.days(), chart_left) + 3.0, (view.bottom() - 14.0 - long).max(view.top() + 8.0), &b.name, color);
         }
         for m in &session.project.markers {
             let y = view.top() + 6.0 + (view.height() - 60.0).max(0.0) * f32::from(m.label_at) / 100.0;
-            turned(x_of(m.date.days(), chart_left) + scale / 2.0 + 1.0, y, &m.name, note_color(&m.color, t.orange));
+            turned(x_of(m.date.days(), chart_left) + scale / 2.0 + 1.0, y, &m.name, note_color(&m.color, t.orange).gamma_multiply(0.85));
         }
         // The relationship lines, under the bars, from the predecessor's start or finish to the
         // successor's; rows scrolled out of view still anchor them, clipped to the chart.
@@ -1010,18 +1035,21 @@ pub(crate) fn show(
             let clip = Rect::from_min_max(pos2(chart_left, ui.clip_rect().top()), pos2(full.right(), ui.clip_rect().bottom()));
             let painter = ui.painter().with_clip_rect(clip);
             let y_of = |n: usize| top + (n as f32 - range.start as f32) * row_h + row_h / 2.0;
-            // Where an activity's work begins and ends on the chart.
+            // Where an activity's bar begins and ends on the chart; a milestone's diamond.
             let ends = |i: usize| -> Option<(f32, f32)> {
                 let (a, s) = (acts.get(i)?, schedule.activities.get(i)?);
                 let start = x_of(s.early_start.days(), chart_left);
                 let finish = x_of(s.early_finish.days(), chart_left) + scale;
                 Some(match a.kind {
-                    ActivityKind::StartMilestone => (start, start),
-                    ActivityKind::FinishMilestone => (finish, finish),
-                    ActivityKind::Task if a.working_days() == 0 => (start, start),
-                    ActivityKind::Task => (start, finish),
+                    ActivityKind::FinishMilestone => (finish - DIAMOND, finish + DIAMOND),
+                    ActivityKind::StartMilestone => (start - DIAMOND, start + DIAMOND),
+                    ActivityKind::Task if s.early_start > s.early_finish => (start - DIAMOND, start + DIAMOND),
+                    ActivityKind::Task => (start, finish.max(start + 3.0)),
                 })
             };
+            let active = pointed_bar.or(selected);
+            // Those that light up last, over the others.
+            let mut lit = Vec::new();
             for r in &session.project.relationships {
                 let (Some(&p), Some(&q)) = (index_of.get(r.predecessor.as_str()), index_of.get(r.successor.as_str())) else { continue };
                 if is_summary(p) || is_summary(q) {
@@ -1034,21 +1062,19 @@ pub(crate) fn show(
                     continue;
                 }
                 let (Some(pe), Some(qe)) = (ends(p), ends(q)) else { continue };
-                let from_finish = matches!(r.kind, RelationshipType::FinishToStart | RelationshipType::FinishToFinish);
-                let to_start = matches!(r.kind, RelationshipType::FinishToStart | RelationshipType::StartToStart);
-                let x0 = if from_finish { pe.1 } else { pe.0 };
-                let x1 = if to_start { qe.0 } else { qe.1 };
-                let (y0, y1) = (y_of(np), y_of(nq));
+                let points = route(r.kind, pe, qe, (y_of(np), y_of(nq)), if qe.1 - qe.0 == 2.0 * DIAMOND { DIAMOND } else { bar_half }, row_h / 2.0);
                 let critical = schedule.activities.get(p).is_some_and(|s| s.critical) && schedule.activities.get(q).is_some_and(|s| s.critical);
-                let lit = options.focus.is_some_and(|f| f == (p, q) || f == (q, p));
-                let (color, width) = if lit {
-                    (t.accent, 2.2)
-                } else if critical {
-                    (t.red.gamma_multiply(0.55), 1.3)
+                let color = if critical { t.red } else { t.text_dim };
+                if options.focus.is_some_and(|f| f == (p, q) || f == (q, p)) {
+                    lit.push((points, t.accent));
+                } else if active.is_some_and(|i| i == p || i == q) {
+                    lit.push((points, color));
                 } else {
-                    (t.text_dim.gamma_multiply(0.55), 1.3)
-                };
-                link(&painter, (x0, y0), (x1, y1), from_finish, to_start, color, width, row_h / 2.0);
+                    link(&painter, &points, color.gamma_multiply(if critical { 0.45 } else { 0.35 }), 1.0);
+                }
+            }
+            for (points, color) in lit {
+                link(&painter, &points, color, 1.5);
             }
         }
         for (i, depth, rect, n, hovered) in placed {
@@ -1064,7 +1090,7 @@ pub(crate) fn show(
                 .map_or(session.project.calendar.day_minutes(), |c| c.day_minutes());
             let duration = if summary { String::new() } else { crate::days_text(a.working_minutes(day), day) };
             // The float in red only when it is negative: behind its finish. The critical path is
-            // the dot by the name.
+            // the chart's to show.
             let float_color = if s.total_float_minutes < 0 { t.red } else { t.cell_text };
             let b = baseline.get(a.id.as_str()).copied();
             let v = variances.get(i).copied().flatten();
@@ -1124,10 +1150,6 @@ pub(crate) fn show(
                     crate::fonts::strong(&painter, at, align, &text, 12.5, color);
                 } else {
                     painter.text(at, align, &text, FontId::proportional(12.5), color);
-                }
-                // An activity on the critical path: a red dot before its name.
-                if k == 1 && !summary && s.critical {
-                    painter.circle_filled(pos2(x + 8.0 + indent - 6.0, rect.center().y), 2.5, t.red);
                 }
                 if k == 0 && acts.get(i).is_some_and(|a| commented.contains(a.id.as_str())) {
                     let corner = pos2(x + w - 1.0, rect.top() + 1.0);
@@ -1211,14 +1233,14 @@ pub(crate) fn show(
                 }
             }
             let chart = painter.with_clip_rect(Rect::from_min_max(pos2(chart_left, rect.top()), rect.max));
-            // A hairline under the row, across the table and the chart, as ruled paper.
-            painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, t.gridline.gamma_multiply(0.8)));
+            // A hairline under the row in the table; the chart stays clear.
+            painter.hline(rect.left()..=(chart_left - 1.0), rect.bottom() - 0.5, Stroke::new(1.0, t.gridline.gamma_multiply(0.8)));
             let chosen = selected == Some(i) || marked.contains(&i) || banded.contains(&i);
             // The activity at the other end of a relationship pointed at in the calculation is
             // ringed as the chosen one is.
             let pointed = options.focus.is_some_and(|(_, o)| o == i);
             let backdrop = if chosen {
-                t.grid_bg.lerp_to_gamma(t.accent_soft, 0.75)
+                t.grid_bg.lerp_to_gamma(t.chosen, 0.75)
             } else if hovered {
                 t.grid_bg.lerp_to_gamma(t.hover, 0.3)
             } else if options.striped && n % 2 == 1 {
@@ -1226,13 +1248,13 @@ pub(crate) fn show(
             } else {
                 t.grid_bg
             };
-            let look = Look { summary, selected: chosen || pointed, float: options.late_bars, data_date, half: (row_h - 12.0) / 2.0, backdrop };
+            let look = Look { summary, selected: chosen || pointed, float: options.late_bars, data_date, half: bar_half, backdrop };
             // The baseline's bar, thin, under the schedule's.
             if options.baseline_bars
                 && let Some(b) = b
             {
                 let (l, r) = (x_of(b.start.days(), chart_left), x_of(b.finish.days(), chart_left) + scale);
-                let y = rect.center().y + (row_h - 12.0) / 2.0 + 1.0;
+                let y = rect.center().y + bar_half + 1.0;
                 chart.rect_filled(Rect::from_min_max(pos2(l, y), pos2(r.max(l + 3.0), y + 3.0)), 1.5, t.orange.gamma_multiply(0.85));
             }
             bar(&chart, a.kind, &a.name, s, rect, &|d: Date| x_of(d.days(), chart_left), scale, look, &t);
@@ -1244,18 +1266,25 @@ pub(crate) fn show(
                 Rect::from_min_max(pos2(x_of(start, chart_left), row.top() + 5.0), pos2(x_of(finish, chart_left) + scale, row.bottom() - 5.0));
             let clip =
                 ui.painter().with_clip_rect(Rect::from_min_max(pos2(chart_left, ui.clip_rect().top()), pos2(full.right(), ui.clip_rect().bottom())));
-            clip.rect_filled(ghost, 0.0, t.accent.gamma_multiply(0.25));
-            clip.rect_stroke(ghost, 0.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
+            clip.rect_filled(ghost, CORNER, t.accent.gamma_multiply(0.25));
+            clip.rect_stroke(ghost, CORNER, Stroke::new(1.0, t.accent), StrokeKind::Inside);
             if let (Some(s), Some(f)) = (Date::from_days(start), Date::from_days(finish)) {
                 let text = format!("{} – {}", show_date(s), show_date(f));
                 let galley = clip.layout_no_wrap(text, FontId::proportional(12.0), t.text);
                 let at = pos2(p.x + 12.0, row.top() - galley.size().y - 4.0);
-                clip.rect_filled(Rect::from_min_size(at - vec2(4.0, 2.0), galley.size() + vec2(8.0, 4.0)), 0.0, t.paper);
+                clip.rect_filled(Rect::from_min_size(at - vec2(4.0, 2.0), galley.size() + vec2(8.0, 4.0)), 4.0, t.paper);
                 clip.galley(at, galley, t.text);
             }
             ui.ctx().set_cursor_icon(if drag.mode == BarMode::Move { egui::CursorIcon::Grabbing } else { egui::CursorIcon::ResizeHorizontal });
         }
     });
+    // The chosen activity's days, a line along the ruler's foot.
+    if let Some(s) = selected.filter(|i| row_of.contains_key(i)).and_then(|i| schedule.activities.get(i))
+        && s.early_start <= s.early_finish
+    {
+        let days = x_of(s.early_start.days(), chart_left)..=x_of(s.early_finish.days(), chart_left) + scale;
+        chart_header.hline(days, header.bottom() - 1.0, Stroke::new(2.0, t.accent));
+    }
     // A bar let go: its new days, when they changed.
     if let Some(drag) = dragging
         && released
@@ -1314,8 +1343,11 @@ pub(crate) fn show(
         let thumb_width = track.width() * share;
         let at = track.left() + (track.width() - thumb_width) * (options.offset / (days as f32 - visible_days).max(1.0));
         let thumb = Rect::from_min_size(pos2(at, track.top()), vec2(thumb_width, track.height()));
-        ui.painter().rect_filled(track, 0.0, t.header_bg);
-        ui.painter().rect_filled(thumb, 0.0, if response.hovered() || response.dragged() { t.text_dim } else { t.header_line });
+        ui.painter().rect_filled(
+            thumb.shrink2(vec2(0.0, 1.0)),
+            2.0,
+            if response.hovered() || response.dragged() { t.text_dim } else { t.header_line },
+        );
         if response.dragged() {
             options.offset += response.drag_delta().x / (track.width() - thumb_width).max(1.0) * (days as f32 - visible_days);
         }
@@ -1375,10 +1407,13 @@ struct Look {
     backdrop: egui::Color32,
 }
 
-/// An activity's bar: soft corners, its colour light inside and full at its edge (red on the
-/// critical path, blue with float, green for what is done), its float a light band to the late
-/// finish, its name beside it; a summary as a slim rounded bracket over its span, caps at its
-/// ends; a milestone as a diamond.
+/// A bar's corners, and half a milestone's width.
+const CORNER: f32 = 4.0;
+const DIAMOND: f32 = 5.5;
+
+/// An activity's bar: a soft tint (red on the critical path, blue with float, green for what is
+/// done) with its name in it, or beside it when it is too short; its float a fainter stretch of
+/// the bar to the late finish; a summary as a thin line over its span; a milestone as a diamond.
 #[allow(clippy::too_many_arguments)]
 fn bar(
     painter: &egui::Painter,
@@ -1393,38 +1428,33 @@ fn bar(
 ) {
     let mid = row.center().y;
     let span = |a: Date, b: Date| (x_of(a), x_of(b) + scale);
-    let label = |x: f32| {
-        let galley = painter.layout_no_wrap(name.to_string(), FontId::proportional(12.0), t.text);
-        // Clear of the relationship line that leaves the bar's end and turns down; on the row's
-        // own colour, so the lines, bands and markers it lies over pass under it.
-        let at = pos2(x + 8.0, mid - galley.size().y / 2.0);
-        painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 0.0)), 3.0, look.backdrop.gamma_multiply(0.9));
-        painter.galley(at, galley, t.text);
-    };
-    let ring = |rect: Rect, radius: f32| {
-        if look.selected {
-            // A fine dashed outline around it, as a selection on a drawing.
-            let r = rect.expand(3.0);
-            let path = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-            painter.extend(egui::Shape::dashed_line(&path, Stroke::new(1.2, t.accent), 4.0, 3.0));
-            let _ = radius;
+    let size = if look.half < 8.0 { 11.0 } else { 12.0 };
+    let written = |color: egui::Color32| painter.layout_no_wrap(name.to_string(), FontId::proportional(size), color);
+    // Beside the bar, on the row's own colour, so the lines it lies over pass under it;
+    // truncated with "…" if it meets the chart's right edge.
+    let beside = |x: f32, color: egui::Color32, backdrop: egui::Color32| {
+        let left = x + 8.0;
+        let room = painter.clip_rect().right() - left - 4.0;
+        if room < 12.0 {
+            return;
         }
+        let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), FontId::proportional(size), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        let at = pos2(left, mid - galley.size().y / 2.0);
+        painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 0.0)), 3.0, backdrop.gamma_multiply(0.75));
+        painter.galley(at, galley, color);
     };
     if look.summary {
         let (l, r) = span(s.early_start, s.early_finish);
-        let ink = t.text;
-        let body = Rect::from_min_max(pos2(l, mid - 5.0), pos2(r.max(l + 6.0), mid + 1.0));
-        painter.rect_filled(body, 3.0, ink.gamma_multiply(0.2));
-        for x in [l, r] {
-            let dx = if x == l { 1.0 } else { -1.0 };
-            painter.add(egui::Shape::convex_polygon(
-                vec![pos2(x, mid - 5.0), pos2(x + dx * 7.0, mid - 5.0), pos2(x, mid + 6.0)],
-                ink.gamma_multiply(0.55),
-                Stroke::NONE,
-            ));
-        }
-        ring(body, 3.0);
-        label(r);
+        let r = r.max(l + 6.0);
+        let ink = if look.selected { t.accent } else { look.backdrop.lerp_to_gamma(t.text_dim, 0.52) };
+        let body = Rect::from_min_max(pos2(l, mid - 1.5), pos2(r, mid + 1.5));
+        painter.rect_filled(body, 1.0, ink);
+        // Subtle downward end-caps so summary spans read as WBS brackets at a glance.
+        painter.rect_filled(Rect::from_min_max(pos2(l, mid), pos2(l + 2.0, mid + 4.5)), 0.0, ink);
+        painter.rect_filled(Rect::from_min_max(pos2(r - 2.0, mid), pos2(r, mid + 4.5)), 0.0, ink);
+        beside(r, t.text_dim, look.backdrop);
         return;
     }
     // What happened in green: a completed activity whole, an activity under way up to the data date.
@@ -1435,30 +1465,33 @@ fn bar(
     } else {
         t.blue
     };
-    let light = color.gamma_multiply(if t.dark { 0.45 } else { 0.5 });
+    let tint = |by: f32| look.backdrop.lerp_to_gamma(color, by);
     if kind.is_milestone() || s.early_start > s.early_finish {
         // A start milestone at the morning of its day, a finish milestone at the evening.
         let x = if kind == ActivityKind::FinishMilestone { x_of(s.early_finish) + scale } else { x_of(s.early_start) };
-        let r = look.half - 2.0;
+        let r = DIAMOND;
         let diamond = vec![pos2(x, mid - r), pos2(x + r, mid), pos2(x, mid + r), pos2(x - r, mid)];
-        painter.add(egui::Shape::convex_polygon(diamond.clone(), light, Stroke::NONE));
-        painter
-            .add(egui::Shape::closed_line(diamond, Stroke::new(if look.selected { 2.0 } else { 1.2 }, if look.selected { t.accent } else { color })));
-        label(x + r);
+        painter.add(egui::Shape::convex_polygon(diamond.clone(), tint(0.85), Stroke::NONE));
+        if look.selected {
+            painter.add(egui::Shape::closed_line(diamond, Stroke::new(1.5, t.accent)));
+        }
+        beside(x + r, t.text, look.backdrop);
         return;
     }
     let (l, r) = span(s.early_start, s.early_finish);
     let r = r.max(l + 3.0);
-    let radius = 4.0_f32.min((r - l) / 2.0);
-    // The float first, after the bar's end: a light band to the late finish, a tick there.
-    if look.float && s.total_float > 0 {
-        let (_, lr) = span(s.late_start, s.late_finish);
-        let band = Rect::from_min_max(pos2(r - 2.0, mid - 1.5), pos2(lr, mid + 1.5));
-        painter.rect_filled(band, 1.0, color.gamma_multiply(0.3));
-        painter.vline(lr, (mid - 5.0)..=(mid + 5.0), Stroke::new(1.0, color.gamma_multiply(0.6)));
-    }
+    let radius = CORNER.min((r - l) / 2.0);
     let body = Rect::from_min_max(pos2(l, mid - look.half), pos2(r, mid + look.half));
-    painter.rect_filled(body, radius, light);
+    // The float first: the bar's own shape, fainter, as far as it may slide.
+    // See-through, as the lines of others may cross it.
+    let slack = color.gamma_multiply(if t.dark { 0.18 } else { 0.15 });
+    let late = if look.float && s.total_float > 0 { span(s.late_start, s.late_finish).1 } else { r };
+    if late > r {
+        let stretch = Rect::from_min_max(body.min, pos2(late, body.bottom()));
+        painter.rect_filled(stretch, radius, slack);
+        painter.rect_stroke(stretch, radius, Stroke::new(1.0, color.gamma_multiply(0.32)), StrokeKind::Inside);
+    }
+    painter.rect_filled(body, radius, tint(if t.dark { 0.48 } else { 0.34 }));
     if s.status == Status::InProgress
         && let Some(d) = look.data_date
     {
@@ -1466,51 +1499,108 @@ fn bar(
         if done > l {
             let part = Rect::from_min_max(body.min, pos2(done, body.bottom()));
             let corners = egui::CornerRadius { nw: radius as u8, sw: radius as u8, ne: 0, se: 0 };
-            painter.rect_filled(part, corners, t.green.gamma_multiply(0.85));
+            painter.rect_filled(part, corners, look.backdrop.lerp_to_gamma(t.green, if t.dark { 0.5 } else { 0.42 }));
         }
     }
-    painter.rect_stroke(body, radius, Stroke::new(1.2, color), StrokeKind::Inside);
-    ring(body, radius);
-    let end = if look.float && s.total_float > 0 { span(s.late_start, s.late_finish).1 } else { r };
-    label(end);
+    if look.selected {
+        painter.rect_stroke(body, radius, Stroke::new(1.5, t.accent), StrokeKind::Inside);
+    }
+    // The name in the part of the bar in view, when it fits there.
+    let galley = written(t.text);
+    let from = l.max(painter.clip_rect().left());
+    if galley.size().x + 16.0 <= r - from {
+        painter.galley(pos2(from + 8.0, mid - galley.size().y / 2.0), galley, t.text);
+    } else {
+        let fits = r + 11.0 + galley.size().x <= late;
+        beside(r, t.text, if fits { egui::Color32::TRANSPARENT } else { look.backdrop });
+    }
 }
 
-/// A relationship line: out of the predecessor (rightwards from a finish, leftwards from a
-/// start), down or up to the successor's row, into it (from the left to a start, from the right
-/// to a finish), an arrowhead at the end.
-#[allow(clippy::too_many_arguments)]
-fn link(
-    painter: &egui::Painter,
-    from: (f32, f32),
-    to: (f32, f32),
-    from_finish: bool,
-    to_start: bool,
-    color: egui::Color32,
-    width: f32,
-    half_row: f32,
-) {
-    let (x0, y0) = from;
-    let (x1, y1) = to;
-    let stub = 6.0;
-    let out = if from_finish { x0 + stub } else { x0 - stub };
-    let into = if to_start { x1 - stub } else { x1 + stub };
+/// A relationship's way from the predecessor's bar to the successor's (each its left and right
+/// ends), with as few turns as it can: from under the bar straight to the successor's row and into
+/// its side, or onto it when it begins before the predecessor ends. `head` is half the
+/// successor's height. What of the line is under a bar is painted over by it.
+fn route(kind: RelationshipType, p: (f32, f32), q: (f32, f32), (y0, y1): (f32, f32), head: f32, half_row: f32) -> Vec<egui::Pos2> {
+    let stub: f32 = 7.0;
+    let inset = |(l, r): (f32, f32)| stub.min((r - l) / 2.0);
     let down = if y1 >= y0 { 1.0 } else { -1.0 };
-    let mut points = vec![pos2(x0, y0)];
-    let direct = if to_start { into >= out } else { into <= out };
-    if direct {
-        // Straight down beside the target, then in.
-        let x = if to_start { out.max(into) } else { out.min(into) };
-        points.extend([pos2(x, y0), pos2(x, y1), pos2(x1, y1)]);
-    } else {
-        // Around: out, half a row towards the target, across, then down and in.
+    // Around: out, half a row towards the target, across, then along and in.
+    let around = |x0: f32, out: f32, into: f32, x1: f32| {
         let mid = y0 + down * half_row;
-        points.extend([pos2(out, y0), pos2(out, mid), pos2(into, mid), pos2(into, y1), pos2(x1, y1)]);
+        vec![pos2(x0, y0), pos2(out, y0), pos2(out, mid), pos2(into, mid), pos2(into, y1), pos2(x1, y1)]
+    };
+    match kind {
+        RelationshipType::FinishToStart => {
+            let (leave, enter) = (p.1 - inset(p), q.0 + inset(q));
+            if q.0 - leave >= stub {
+                vec![pos2(leave, y0), pos2(leave, y1), pos2(q.0, y1)]
+            } else if enter >= p.0 {
+                let x = enter.min(p.1 - inset(p).min(4.0));
+                vec![pos2(x, y0), pos2(x, y1 - down * head)]
+            } else {
+                around(p.1, p.1 + stub, q.0 - stub, q.0)
+            }
+        }
+        RelationshipType::StartToStart => {
+            let leave = p.0 + inset(p);
+            if q.0 - leave >= stub {
+                vec![pos2(leave, y0), pos2(leave, y1), pos2(q.0, y1)]
+            } else {
+                let x = p.0.min(q.0) - stub;
+                vec![pos2(p.0, y0), pos2(x, y0), pos2(x, y1), pos2(q.0, y1)]
+            }
+        }
+        RelationshipType::FinishToFinish => {
+            let x = p.1.max(q.1) + stub;
+            vec![pos2(p.1, y0), pos2(x, y0), pos2(x, y1), pos2(q.1, y1)]
+        }
+        RelationshipType::StartToFinish => around(p.0, p.0 - stub, q.1 + stub, q.1),
     }
-    painter.add(egui::Shape::line(points, Stroke::new(width, color)));
-    let head = if to_start { -1.0 } else { 1.0 };
-    painter.add(egui::Shape::convex_polygon(
-        vec![pos2(x1, y1), pos2(x1 + head * 5.0, y1 - 3.5), pos2(x1 + head * 5.0, y1 + 3.5)],
-        color,
-        Stroke::NONE,
-    ));
+}
+
+/// A relationship's line along `points`, its turns rounded, a small arrowhead at the end.
+fn link(painter: &egui::Painter, points: &[egui::Pos2], color: egui::Color32, width: f32) {
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else { return };
+    let mut line = vec![first];
+    for (a, (b, c)) in points.iter().zip(points.iter().skip(1).zip(points.iter().skip(2))) {
+        let (before, after) = (*a - *b, *c - *b);
+        let round = 5.0_f32.min(before.length() / 2.0).min(after.length() / 2.0);
+        let (from, to) = (*b + before.normalized() * round, *b + after.normalized() * round);
+        for k in 0..=4 {
+            let u = k as f32 / 4.0;
+            line.push(from.lerp(*b, u).lerp(b.lerp(to, u), u));
+        }
+    }
+    // The line stops inside the head, which alone makes the point.
+    let Some(way) = points.iter().rev().nth(1).map(|a| (last - *a).normalized()) else { return };
+    let side = vec2(-way.y, way.x);
+    line.push(last - way * 3.0);
+    painter.add(egui::Shape::line(line, Stroke::new(width, color)));
+    painter.add(egui::Shape::convex_polygon(vec![last, last - way * 5.0 + side * 3.0, last - way * 5.0 - side * 3.0], color, Stroke::NONE));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lines turn once when there is room before the successor, go straight onto one that begins
+    /// before the predecessor ends, and go around one that is wholly before it.
+    #[test]
+    fn lines_turn_as_little_as_they_can() {
+        let way = |kind, p, q| route(kind, p, q, (14.0, 42.0), 9.0, 14.0);
+        let fs = RelationshipType::FinishToStart;
+        assert_eq!(way(fs, (0.0, 50.0), (50.0, 90.0)), [pos2(43.0, 14.0), pos2(43.0, 42.0), pos2(50.0, 42.0)]);
+        assert_eq!(way(fs, (0.0, 50.0), (30.0, 90.0)), [pos2(37.0, 14.0), pos2(37.0, 33.0)]);
+        assert_eq!(way(fs, (60.0, 90.0), (0.0, 30.0)).len(), 6);
+        // Upwards, onto the successor's foot.
+        assert_eq!(route(fs, (0.0, 50.0), (30.0, 90.0), (42.0, 14.0), 9.0, 14.0), [pos2(37.0, 42.0), pos2(37.0, 23.0)]);
+        // From start to start: under the start with a lag, around both without one.
+        let ss = RelationshipType::StartToStart;
+        assert_eq!(way(ss, (0.0, 50.0), (20.0, 90.0)), [pos2(7.0, 14.0), pos2(7.0, 42.0), pos2(20.0, 42.0)]);
+        assert_eq!(way(ss, (0.0, 50.0), (0.0, 90.0)).len(), 4);
+        // Every line ends at the successor: its start or its finish.
+        for (kind, x) in [(RelationshipType::FinishToFinish, 90.0), (RelationshipType::StartToFinish, 90.0)] {
+            assert_eq!(way(kind, (0.0, 50.0), (60.0, 90.0)).last(), Some(&pos2(x, 42.0)));
+        }
+    }
 }

@@ -1,8 +1,9 @@
-//! MK Perth's window: a quiet header (the name, the menus) over one slim toolbar; a rail of
-//! views on the left; the Activities view (the table beside the Gantt chart) with the
-//! selected activity's calculation under it; its details on the right; a Filters strip at the
-//! edge; a status bar with the zoom. The UI only reads the session and acts through
-//! `Session::run`.
+//! MK Perth's window, laid out as an editor: a slim title bar with the menus; in the middle, the
+//! open views as tabs over a bar of tools and the view itself (the table beside the Gantt
+//! chart), the selected activity's calculation docked under it; the project's outline docked at
+//! the left and one pane (details, filters…) at the right; a status bar that opens and shuts
+//! them. Every action is in the command palette too. The UI only reads the session and acts
+//! through `Session::run`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod activities;
@@ -11,6 +12,7 @@ mod baselines_ui;
 mod budget_ui;
 mod calendars;
 mod chrome;
+pub mod code;
 mod codes_ui;
 mod comments_ui;
 mod costs_ui;
@@ -22,6 +24,8 @@ pub mod icons;
 mod levelling_ui;
 pub mod mark;
 pub mod network;
+mod outline;
+mod palette;
 mod pert_ui;
 mod resources_view;
 pub mod splash;
@@ -41,6 +45,7 @@ pub use comments_ui::CommentForm;
 pub use mkperth_engine::core::Date;
 pub use mkperth_engine::file_text;
 pub use mkperth_engine::i18n;
+pub use palette::Palette;
 pub use resources_view::ResourceForm;
 pub use theme::Tokens;
 
@@ -180,15 +185,19 @@ pub enum Status {
     Error(String),
 }
 
-const STATUS_HEIGHT: f32 = 24.0;
-const RAIL_WIDTH: f32 = 44.0;
-/// The height of the open views' tabs over the main area.
-const VIEW_TABS: f32 = 30.0;
+const STATUS_HEIGHT: f32 = 26.0;
+/// The docks' widths and the calculation's height until they are dragged, and how far they go.
+const OUTLINE_WIDTH: f32 = 220.0;
 const SIDE_WIDTH: f32 = 320.0;
-const SIDE_STRIP: f32 = 38.0;
-const CALCULATION_HEIGHT: f32 = 230.0;
+const CALCULATION_HEIGHT: f32 = 220.0;
+const CODE_WIDTH: f32 = 600.0;
+const MIN_CODE: f32 = 240.0;
+const OUTLINE_RANGE: (f32, f32) = (150.0, 420.0);
+const SIDE_RANGE: (f32, f32) = (300.0, 560.0);
+/// The least the centre keeps beside the docks: the outline gives way before it.
+const MIN_CENTRE: f32 = 420.0;
 /// The calculation folded: its header alone.
-const CALCULATION_FOLDED: f32 = 44.0;
+const CALCULATION_FOLDED: f32 = theme::BAR;
 
 pub struct PerthApp {
     pub session: Session,
@@ -216,6 +225,19 @@ pub struct PerthApp {
     pub options: Options,
     /// The pane open beside the strip at the right edge, if any.
     pub side: Option<Side>,
+    /// The Outline is open at the left; its summaries folded, by ID.
+    pub outline: bool,
+    pub outline_folded: std::collections::BTreeSet<String>,
+    /// The project as text in the table's place, beside the chart, and its editor.
+    pub code: bool,
+    pub code_editor: code::Code,
+    /// The docks' sizes, dragged at their edges.
+    code_width: f32,
+    outline_width: f32,
+    side_width: f32,
+    calculation_height: f32,
+    /// The command palette, while it is open.
+    pub palette: Option<Palette>,
     /// Save after every change (only when the project has a file).
     pub autosave: bool,
     /// The interface's zoom, in percent.
@@ -353,6 +375,15 @@ impl PerthApp {
             open_views: vec![View::Activities],
             options: Options { late_bars: true, links: true, baseline_bars: true, hidden: activities::HIDDEN, ..Options::default() },
             side: None,
+            outline: true,
+            outline_folded: Default::default(),
+            code: false,
+            code_editor: code::Code::default(),
+            code_width: CODE_WIDTH,
+            outline_width: OUTLINE_WIDTH,
+            side_width: SIDE_WIDTH,
+            calculation_height: CALCULATION_HEIGHT,
+            palette: None,
             autosave: false,
             zoom: 100,
             editing: None,
@@ -411,6 +442,11 @@ impl PerthApp {
         if matches!(id, "project.new" | "project.open" | "project.sample") {
             self.selected = None;
         }
+        // The text is another project's, or this one's as it was before the command.
+        if matches!(id, "project.new" | "project.open" | "project.open-text" | "project.sample") {
+            self.code_editor = code::Code::default();
+        }
+        self.code_editor.stale = true;
         // A selection past the end (an activity deleted, an undo) goes.
         if self.selected.is_some_and(|i| i >= self.session.project.activities.len()) {
             self.selected = None;
@@ -678,13 +714,18 @@ impl PerthApp {
             Action::Codes => self.side = Some(Side::Codes),
             Action::Organisation => self.side = Some(Side::Organisation),
             Action::Links => self.options.links = !self.options.links,
-            Action::Table => self.options.table_hidden = !self.options.table_hidden,
+            // The table back from under the text, or hidden and shown.
+            Action::Table => self.options.table_hidden = !std::mem::take(&mut self.code) && !self.options.table_hidden,
+            Action::Code => self.code = !self.code,
             Action::Options(params) => self.run("project.options", params),
             Action::TimeScale(step) => self.time_scale(step),
             Action::View(view) => self.open_view(view),
             Action::Theme(preference) => ctx.set_theme(preference),
             Action::ToggleToolbar => self.toolbar_hidden = !self.toolbar_hidden,
             Action::Search => self.side = Some(Side::Filters),
+            Action::Palette => self.palette = Some(Palette::default()),
+            Action::Outline => self.outline = !self.outline,
+            Action::Calculation => self.calculation_folded = !self.calculation_folded,
             Action::Calendars => self.side = Some(Side::Calendars),
             Action::Levelling => self.side = Some(Side::Levelling),
             Action::Pert => self.side = Some(Side::Pert),
@@ -733,6 +774,7 @@ impl PerthApp {
             Action::Language(lang) => {
                 i18n::set(lang);
                 self.calculation = None;
+                self.code_editor.stale = true;
             }
         }
     }
@@ -910,6 +952,20 @@ impl PerthApp {
             self.side = Some(Side::Details);
             self.details_tab = DetailsTab::Comments;
         }
+        if !self.presenting && self.backstage.is_none() {
+            if ctx.input_mut(|i| i.consume_shortcut(&chrome::PALETTE)) {
+                self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) };
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&chrome::OUTLINE)) {
+                self.outline = !self.outline;
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&chrome::CODE)) {
+                self.code = !self.code;
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&chrome::CALCULATION)) {
+                self.calculation_folded = !self.calculation_folded;
+            }
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&chrome::TOGGLE_TOOLBAR)) {
             self.toolbar_hidden = !self.toolbar_hidden;
         }
@@ -957,9 +1013,9 @@ impl PerthApp {
             self.title = title;
         }
         let t = Tokens::get(ui.ctx());
-        let whole = ui.max_rect().expand(8.0);
+        let whole = ui.ctx().content_rect();
         ui.painter().rect_filled(whole, 0.0, t.window);
-        // Everything runs to the window's edges, as Pearl's: rails, bars and panes are flush,
+        // Everything runs to the window's edges: docks, bars and panes are flush,
         // parted by hairlines.
         let mut root = ui.new_child(egui::UiBuilder::new().max_rect(whole).layout(egui::Layout::top_down(egui::Align::Min)));
         root.set_clip_rect(whole.intersect(ui.clip_rect()));
@@ -969,6 +1025,7 @@ impl PerthApp {
             return;
         }
         ui.spacing_mut().item_spacing.y = 0.0;
+        let path = self.path();
         let state = chrome::State {
             name: &name,
             modified: self.session.modified,
@@ -984,6 +1041,7 @@ impl PerthApp {
             compact: self.options.compact,
             links: self.options.links,
             table_hidden: self.options.table_hidden,
+            code: self.code,
             float_kind: self.session.project.float_kind,
             data_date: self.session.project.data_date,
             progress_mode: self.session.project.progress_mode,
@@ -997,6 +1055,7 @@ impl PerthApp {
             nested: self.selected.and_then(|i| self.session.project.activities.get(i)).is_some_and(|a| a.parent.is_some()),
             today: self.options.today.is_some(),
             toolbar_hidden: self.toolbar_hidden,
+            path: &path,
         };
         let mut actions = Vec::new();
         actions.extend(chrome::header(ui, &state));
@@ -1031,48 +1090,57 @@ impl PerthApp {
             }
             return;
         }
-        actions.extend(chrome::toolbar(ui, &state));
-        if self.toolbar_hidden {
-            ui.add_space(6.0);
-        }
-        ui.painter().hline(whole.x_range(), ui.cursor().top(), egui::Stroke::new(1.0, t.border));
+        let commands = if self.palette.is_some() { chrome::commands(ui.ctx(), &state) } else { Vec::new() };
+
+        // Each dock in a place of its own, clipped to it: what one holds never pushes the next
+        // (a wide calendar row once pushed its neighbour out of the window).
+        let body = (ui.available_height() - STATUS_HEIGHT).max(100.0);
+        let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), body), egui::Sense::hover());
+        let place = |ui: &mut egui::Ui, rect: egui::Rect| {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+            child.set_clip_rect(rect.intersect(ui.clip_rect()));
+            child.set_width(rect.width());
+            child.set_height(rect.height());
+            child
+        };
+        let right = if self.side.is_some() { self.side_width.min(area.width() * 0.6).round() } else { 0.0 };
+        // The outline steps aside in a window too narrow for it.
+        let outline = self.outline && area.width() - right - self.outline_width >= MIN_CENTRE;
+        let left = if outline { self.outline_width.round() } else { 0.0 };
+        let centre = egui::Rect::from_min_max(egui::pos2(area.left() + left, area.top()), egui::pos2(area.right() - right, area.bottom()));
+
+        let tabs = egui::Rect::from_min_size(centre.min, egui::vec2(centre.width(), theme::BAR));
+        let tools_height = if self.toolbar_hidden { 0.0 } else { theme::BAR };
+        let tools = egui::Rect::from_min_size(tabs.left_bottom(), egui::vec2(centre.width(), tools_height));
+        actions.extend(chrome::toolbar(&mut place(ui, tools), &state));
         for action in actions {
             self.act(ui.ctx(), action);
         }
-
-        let body = (ui.available_height() - STATUS_HEIGHT).max(100.0);
-        // The activities take the width; a side pane, when open, sits beside the strip.
-        let side_width = if self.side.is_some() { SIDE_WIDTH } else { 0.0 };
-        let left_width = (ui.available_width() - RAIL_WIDTH - SIDE_STRIP - side_width).floor();
-        // Each column in a place of its own, clipped to it: what one holds never pushes the next
-        // (a wide calendar row once pushed the strip out of the window).
-        let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), body), egui::Sense::hover());
-        let place = |ui: &mut egui::Ui, left: f32, top: f32, width: f32, height: f32| {
-            let rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height));
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
-            child.set_clip_rect(rect.intersect(ui.clip_rect()));
-            child.set_width(width);
-            child.set_height(height);
-            child
-        };
-        let column = |ui: &mut egui::Ui, left: f32, width: f32| place(ui, left, area.top(), width, body);
-        let mut rail = column(ui, area.left(), RAIL_WIDTH);
-        self.view_rail(&mut rail, body);
-        // The active view, and the open views as tabs under it, as a spreadsheet's sheets: each
-        // its own place, so a view that fills its height leaves the tabs theirs.
-        let above = (body - VIEW_TABS - 4.0).max(100.0);
-        let x = area.left() + RAIL_WIDTH;
-        let mut view = place(ui, x, area.top(), left_width, above);
+        self.view_tabs(&mut place(ui, tabs));
+        let rest = egui::Rect::from_min_max(tools.left_bottom(), centre.max);
+        let mut view = place(ui, rest);
         match self.view {
-            View::Activities => self.left_pane(&mut view, above),
-            View::Network => self.network_view(&mut view, above),
-            View::Resources => self.resources_view(&mut view, above),
+            View::Activities => self.left_pane(&mut view, rest.height()),
+            View::Network => self.network_view(&mut view, rest.height()),
+            View::Resources => self.resources_view(&mut view, rest.height()),
         }
-        let mut tabs = place(ui, x, area.top() + above, left_width, body - above);
-        self.view_tabs(&mut tabs);
+        if outline {
+            let rect = egui::Rect::from_min_max(area.min, egui::pos2(centre.left(), area.bottom()));
+            let mut dock = place(ui, rect);
+            dock.painter().rect_filled(rect, 0.0, t.paper);
+            if let Some(i) = outline::show(&mut dock, &self.session, self.selected, &mut self.outline_folded) {
+                self.selected = Some(i);
+                self.marked = std::iter::once(i).collect();
+                self.calculation = None;
+                self.act(ui.ctx(), chrome::Action::Locate);
+            }
+            let edge = egui::Rect::from_min_max(egui::pos2(rect.right() - 1.0, rect.top()), rect.max);
+            let (by, reset) = theme::dock_edge(ui, "outline", edge, true);
+            self.outline_width = if reset { OUTLINE_WIDTH } else { (self.outline_width + by).clamp(OUTLINE_RANGE.0, OUTLINE_RANGE.1) };
+        }
         if let Some(side) = self.side {
-            let mut pane = column(ui, area.right() - SIDE_STRIP - SIDE_WIDTH, SIDE_WIDTH);
-            theme::sheet(&t).show(&mut pane, |ui| {
+            let rect = egui::Rect::from_min_max(egui::pos2(centre.right(), area.top()), area.max);
+            theme::sheet(&t).show(&mut place(ui, rect), |ui| {
                 ui.set_min_size(ui.available_size());
                 match side {
                     Side::Details => self.details(ui),
@@ -1089,11 +1157,18 @@ impl PerthApp {
                     Side::Organisation => self.organisation_pane(ui),
                 }
             });
-            pane.painter().vline(pane.max_rect().left() + 0.5, pane.max_rect().y_range(), egui::Stroke::new(1.0, t.border));
+            let edge = egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + 1.0, rect.bottom()));
+            let (by, reset) = theme::dock_edge(ui, "side", edge, true);
+            self.side_width = if reset { SIDE_WIDTH } else { (self.side_width - by).clamp(SIDE_RANGE.0, SIDE_RANGE.1) };
         }
-        let mut strip = column(ui, area.right() - SIDE_STRIP, SIDE_STRIP);
-        self.side_strip(&mut strip);
         self.status_line(ui);
+        if let Some(mut palette) = self.palette.take() {
+            match palette::show(ui.ctx(), &mut palette, &commands) {
+                palette::Outcome::Open => self.palette = Some(palette),
+                palette::Outcome::Close => {}
+                palette::Outcome::Run(action) => self.act(ui.ctx(), action),
+            }
+        }
         self.quick_note_window(ui.ctx());
         let zoom = self.zoom as f32 / 100.0;
         if (ui.ctx().zoom_factor() - zoom).abs() > 0.001 {
@@ -1102,6 +1177,21 @@ impl PerthApp {
         if self.autosave && self.session.modified && self.session.path.is_some() {
             self.run("project.save", json!(null));
         }
+    }
+
+    /// The way down to the selected activity: the summaries above it, itself. The project is
+    /// already named in the title bar.
+    fn path(&self) -> Vec<String> {
+        let acts = &self.session.project.activities;
+        let mut steps = Vec::new();
+        let mut at = self.selected.and_then(|i| acts.get(i));
+        // Counted, so a loop of parents in a broken file ends.
+        while let Some(a) = at.filter(|_| steps.len() < 64) {
+            steps.push(a.name.clone());
+            at = a.parent.as_deref().and_then(|p| acts.iter().find(|x| x.id == p));
+        }
+        steps.reverse();
+        steps
     }
 
     /// Starts presenting (full screen, the chrome away) or ends it.
@@ -1157,20 +1247,16 @@ impl PerthApp {
         self.view = view;
     }
 
-    /// The tabs of the open views: each with its icon and name, the active one underlined in
-    /// the accent; every one but the activities closes.
+    /// The open views as tabs over the centre: the active one on the sheet's colour and open to
+    /// it below, the others on the docks'; every one but the activities closes.
     fn view_tabs(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
         let mut choose = None;
         let mut close = None;
-        // A strip along the bottom, as a spreadsheet's sheet tabs: square, the active one lifted
-        // in the paper's colour with the brand's line along its foot.
-        let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), VIEW_TABS + 4.0), egui::Sense::hover());
-        ui.painter().hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0, t.border));
-        let mut row =
-            ui.new_child(egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        row.horizontal(|ui| {
-            ui.set_height(VIEW_TABS);
+        let strip = ui.max_rect();
+        ui.painter().rect_filled(strip, 0.0, t.paper);
+        ui.painter().hline(strip.x_range(), strip.bottom() - 0.5, egui::Stroke::new(1.0, t.border));
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for view in self.open_views.clone() {
                 let (icon, name) = match view {
@@ -1179,30 +1265,29 @@ impl PerthApp {
                     View::Network => (Icon::Network, tr!("network-view")),
                 };
                 let on = self.view == view;
-                let galley = ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(13.0), if on { t.text } else { t.text_dim });
+                let ink = if on { t.text } else { t.text_dim };
+                let galley = ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(12.5), ink);
                 let closable = view != View::Activities;
-                let width = 34.0 + galley.size().x + if closable { 22.0 } else { 10.0 };
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(width, VIEW_TABS), egui::Sense::click());
+                let width = (34.0 + galley.size().x + if closable { 30.0 } else { 14.0 }).round();
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(width, strip.height()), egui::Sense::click());
                 response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, &name));
                 if on {
                     ui.painter().rect_filled(rect, 0.0, t.grid_bg);
-                    ui.painter().hline(rect.x_range(), rect.top() + 1.0, egui::Stroke::new(2.0, t.accent));
+                    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0)), 0.0, t.accent);
                 } else if response.hovered() {
-                    ui.painter().rect_filled(rect, 0.0, t.hover);
+                    ui.painter().rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 0.0, t.hover.gamma_multiply(0.7));
                 }
-                let ink = if on { t.text } else { t.text_dim };
-                icons::paint_mono(
-                    ui.painter(),
-                    egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), egui::vec2(13.0, 13.0)),
-                    icon,
-                    ink,
-                );
-                ui.painter().galley(egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+                ui.painter().vline(rect.right() - 0.5, rect.y_range(), egui::Stroke::new(1.0, t.border));
+                let mark = egui::Rect::from_center_size(egui::pos2(rect.left() + 19.0, rect.center().y), egui::vec2(13.0, 13.0));
+                icons::paint_mono(ui.painter(), mark, icon, if on { t.accent } else { t.text_dim });
+                let label_ink = if on || response.hovered() { t.text } else { t.text_dim };
+                ui.painter().galley(egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, label_ink);
                 if response.clicked() {
                     choose = Some(view);
                 }
-                if closable {
-                    let x = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), egui::vec2(16.0, 16.0));
+                // The cross waits for the pointer on the other tabs.
+                if closable && (on || response.contains_pointer()) {
+                    let x = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), egui::vec2(18.0, 18.0));
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(x));
                     if icon_button(&mut child, Icon::Close, &tr!("view-close", name = name.as_str())) {
                         close = Some(view);
@@ -1221,7 +1306,6 @@ impl PerthApp {
         }
     }
 
-    /// The rail of views down the left edge.
     /// The network view in the space the activities take in theirs; its selection is theirs.
     fn network_view(&mut self, ui: &mut egui::Ui, height: f32) {
         let t = Tokens::get(ui.ctx());
@@ -1257,76 +1341,82 @@ impl PerthApp {
         }
     }
 
-    fn view_rail(&mut self, ui: &mut egui::Ui, height: f32) {
-        let t = Tokens::get(ui.ctx());
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(RAIL_WIDTH, height), egui::Sense::hover());
-        ui.painter().vline(rect.right() - 0.5, rect.y_range(), egui::Stroke::new(1.0, t.border));
-        let views = [
-            (Icon::Gantt, tr!("activities-view"), tr!("activities-view-tip"), View::Activities),
-            (Icon::People, tr!("resources-view"), tr!("resources-view-tip"), View::Resources),
-            (Icon::Network, tr!("network-view"), tr!("network-view-tip"), View::Network),
-        ];
-        let views_len = views.len();
-        for (k, (icon, name, tip, view)) in views.into_iter().enumerate() {
-            let on = self.view == view;
-            let slot = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 6.0 + 40.0 * k as f32), egui::vec2(RAIL_WIDTH - 1.0, 36.0));
-            let response = ui.interact(slot, ui.scope_id().with(("rail", k)), egui::Sense::click());
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
-            let painter = ui.painter();
-            if on {
-                painter.rect_filled(slot, 0.0, t.accent_soft);
-                painter.rect_filled(egui::Rect::from_min_size(slot.min, egui::vec2(2.0, slot.height())), 0.0, t.accent);
-            } else if response.hovered() {
-                painter.rect_filled(slot, 0.0, t.hover);
-            }
-            let ink = if on { t.text } else { t.text_dim };
-            icons::paint_mono(painter, egui::Rect::from_center_size(slot.center(), egui::vec2(18.0, 18.0)), icon, ink);
-            if response.on_hover_text(tip).clicked() {
-                self.open_view(view);
-            }
+    /// The project's text in `rect`. What it changed keeps the activities chosen, wherever the
+    /// text has put them.
+    fn code_pane(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let id_of = |s: &Session, i: usize| s.project.activities.get(i).map(|a| a.id.clone());
+        let selected = self.selected.and_then(|i| id_of(&self.session, i));
+        let marked: std::collections::HashSet<String> = self.marked.iter().filter_map(|i| id_of(&self.session, *i)).collect();
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let events = code::show(&mut child, &mut self.session, &mut self.code_editor, self.selected, activities::HEADER);
+        if let Some(i) = events.clicked {
+            self.selected = Some(i);
+            self.marked = std::iter::once(i).collect();
+            self.calculation = None;
+            self.options.goto_row = Some(i);
         }
-        // Under the views, a hairline and the activity table's switch (in their view): off, the
-        // chart takes the width.
-        let top = rect.top() + 6.0 + 40.0 * views_len as f32;
-        ui.painter().hline((rect.left() + 12.0)..=(rect.right() - 13.0), top + 1.0, egui::Stroke::new(1.0, t.header_line));
-        let slot = egui::Rect::from_min_size(egui::pos2(rect.left(), top + 6.0), egui::vec2(RAIL_WIDTH - 1.0, 36.0));
-        let shown = !self.options.table_hidden;
-        let name = tr!("activity-table");
-        let response = ui.interact(slot, ui.scope_id().with("rail-table"), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, shown, &name));
-        let tile = egui::Rect::from_center_size(slot.center(), egui::vec2(30.0, 30.0));
-        if shown {
-            ui.painter().rect_filled(tile, theme::RADIUS, t.accent_soft);
-        } else if response.hovered() {
-            ui.painter().rect_filled(tile, theme::RADIUS, t.hover);
+        if events.changed {
+            let chosen = events.clicked.is_none();
+            let all = self.session.project.activities.iter().enumerate();
+            if chosen {
+                self.selected = all.clone().find(|(_, a)| Some(&a.id) == selected.as_ref()).map(|(i, _)| i);
+                self.marked = all.filter(|(_, a)| marked.contains(&a.id)).map(|(i, _)| i).collect();
+            }
+            self.calculation = None;
+            self.status = Some(match &self.session.schedule {
+                Ok(_) => Status::Info(tr!("status-changed")),
+                Err(_) => Status::Warning(tr!("status-not-scheduled")),
+            });
         }
-        let ink = if shown { t.accent } else { t.text_dim };
-        icons::paint_mono(ui.painter(), egui::Rect::from_center_size(slot.center(), egui::vec2(16.0, 16.0)), Icon::Table, ink);
-        let tip = if shown { tr!("activity-table-hide-tip") } else { tr!("activity-table-show-tip") };
-        if response.on_hover_text(tip).clicked() {
-            self.options.table_hidden = shown;
+        if events.undo {
+            self.run("edit.undo", json!(null));
+        } else if events.redo {
+            self.run("edit.redo", json!(null));
         }
     }
 
     /// The Activities view over the selected activity's calculation.
     fn left_pane(&mut self, ui: &mut egui::Ui, height: f32) {
         let t = Tokens::get(ui.ctx());
-        let calculation_height = if self.calculation_folded { CALCULATION_FOLDED } else { CALCULATION_HEIGHT };
-        let table_height = (height - calculation_height).max(140.0);
+        let calculation_height = if self.calculation_folded { CALCULATION_FOLDED } else { self.calculation_height.min(height * 0.7) };
+        let table_height = (height - calculation_height).max(140.0).round();
         let grid = egui::Frame::new().fill(t.grid_bg).inner_margin(egui::Margin::same(1));
         let mut events = activities::Events::default();
         grid.show(ui, |ui| {
             let size = egui::vec2(ui.available_width(), table_height - 2.0);
             ui.allocate_ui(size, |ui| {
                 ui.set_min_size(size);
+                let whole = ui.available_rect_before_wrap();
+                let mut place = ui.new_child(egui::UiBuilder::new().max_rect(whole).layout(egui::Layout::top_down(egui::Align::Min)));
+                if self.code {
+                    let widest = (whole.width() - activities::MIN_CHART).max(MIN_CODE);
+                    let width = self.code_width.clamp(MIN_CODE, widest).round();
+                    let (left, right) = whole.split_left_right_at_x(whole.left() + width);
+                    self.code_pane(ui, left);
+                    place = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
+                }
                 match &self.session.schedule {
                     Ok(_) => {
-                        events = activities::show(ui, &self.session, &mut self.options, self.selected, &self.marked, &mut self.editing, false);
+                        // Beside the text, the chart alone.
+                        let hidden = self.options.table_hidden;
+                        self.options.table_hidden |= self.code;
+                        events =
+                            activities::show(&mut place, &self.session, &mut self.options, self.selected, &self.marked, &mut self.editing, false);
+                        self.options.table_hidden = hidden;
                     }
                     Err(e) => {
-                        ui.add_space(20.0);
-                        ui.colored_label(t.danger, format!("  {e}"));
+                        place.add_space(20.0);
+                        place.colored_label(t.danger, format!("  {e}"));
                     }
+                }
+                // After the chart, which would paint over it.
+                if self.code {
+                    let widest = (whole.width() - activities::MIN_CHART).max(MIN_CODE);
+                    let width = self.code_width.clamp(MIN_CODE, widest).round();
+                    let line = egui::Rect::from_min_size(whole.min + egui::vec2(width, 0.0), egui::vec2(1.0, whole.height()));
+                    let (by, reset) = theme::dock_edge(ui, "code", line, true);
+                    self.code_width = if reset { CODE_WIDTH } else { (width + by).clamp(MIN_CODE, widest) };
                 }
             });
         });
@@ -1401,14 +1491,13 @@ impl PerthApp {
             ui.set_min_size(egui::vec2(ui.available_width(), ui.available_height()));
             let mut fold = false;
             let folded = self.calculation_folded;
-            schedule = theme::pane_header(ui, Icon::List, &tr!("pane-calculation"), &tr!("pane-calculation-tip"), |ui| {
+            schedule = theme::pane_header(ui, &tr!("pane-calculation"), &tr!("pane-calculation-tip"), |ui| {
                 let (icon, name) = if folded { (Icon::ChevronUp, tr!("calc-unfold")) } else { (Icon::ChevronDown, tr!("calc-fold")) };
                 fold = icon_button(ui, icon, &name);
                 ui.add_space(6.0);
-                let run = chrome::accent_button(ui, Icon::Run, &tr!("schedule")).on_hover_text(tr!("schedule-tip")).clicked();
+                let run = theme::ghost(ui, &tr!("schedule"), &tr!("schedule-tip"), true);
                 if self.selected.is_some() {
-                    ui.add_space(6.0);
-                    export = ui.button(tr!("export-tex")).on_hover_text(tr!("export-tex-tip")).clicked();
+                    export = theme::ghost(ui, &tr!("export-tex"), &tr!("export-tex-tip"), true);
                 }
                 run
             });
@@ -1470,8 +1559,13 @@ impl PerthApp {
                                     let (color, strong) = if driving { (t.text, t.text) } else { (t.text_dim, t.text_dim) };
                                     ui.label(calc_job(ui.ctx(), line, &calculation.dates, color, strong));
                                     if driving {
-                                        ui.add_space(4.0);
-                                        ui.label(egui::RichText::new(tr!("calc-driving")).size(11.0).color(t.accent));
+                                        ui.add_space(6.0);
+                                        let tag = tr!("calc-driving");
+                                        let galley = ui.painter().layout_no_wrap(tag.clone(), egui::FontId::proportional(10.5), t.accent);
+                                        let (pill, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(10.0, 3.0), egui::Sense::hover());
+                                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &tag));
+                                        ui.painter().rect_filled(pill, theme::RADIUS, t.accent_soft);
+                                        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, t.accent);
                                     }
                                 });
                                 if row.response.contains_pointer() {
@@ -1495,8 +1589,15 @@ impl PerthApp {
                 ui.ctx().request_repaint();
             }
         });
-        // The hairline over the calculation, drawn over its sheet.
-        ui.painter().hline(ui.max_rect().x_range(), top, egui::Stroke::new(1.0, t.border));
+        // The edge over the calculation, drawn over its sheet: dragged, it takes more room or less.
+        let line = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top), egui::vec2(ui.max_rect().width(), 1.0));
+        if self.calculation_folded {
+            ui.painter().hline(line.x_range(), line.center().y, egui::Stroke::new(1.0, t.border));
+        } else {
+            let (by, reset) = theme::dock_edge(ui, "calculation", line, false);
+            let most = (height - 140.0).max(120.0);
+            self.calculation_height = if reset { CALCULATION_HEIGHT } else { (self.calculation_height - by).clamp(100.0, most) };
+        }
         if schedule {
             self.run("project.schedule", json!(null));
         }
@@ -1546,7 +1647,7 @@ impl PerthApp {
     /// The selected activity's facts, relationships and dates.
     fn details(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        if theme::pane_header(ui, Icon::Info, &tr!("pane-details"), "", |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
+        if theme::pane_header(ui, &tr!("pane-details"), "", |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let project = &self.session.project;
@@ -1576,12 +1677,15 @@ impl PerthApp {
         let day = self.day_minutes_of(i);
         let author = self.services.user.as_ref().map(|f| f()).unwrap_or_default();
         let at = self.services.now.as_ref().map(|f| f()).unwrap_or_default();
-        ui.label(egui::RichText::new(&a.name).size(15.0).color(t.text).strong());
+        ui.label(egui::RichText::new(&a.name).size(14.0).color(t.text).strong());
         ui.add_space(4.0);
         // General, Status, Relationships, Notes and Comments, one at a time.
         let mut tab = self.details_tab;
-        // Wrapped: five tabs are wider than the pane in some languages.
+        // Wrapped: the tabs are wider than the pane in some languages.
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 3.0);
+            ui.spacing_mut().interact_size.y = 22.0;
             for (k, name) in [
                 (DetailsTab::General, tr!("details-general")),
                 (DetailsTab::Status, tr!("details-status")),
@@ -1591,10 +1695,15 @@ impl PerthApp {
                 (DetailsTab::Costs, tr!("details-costs")),
                 (DetailsTab::Comments, tr!("details-comments")),
             ] {
-                ui.selectable_value(&mut tab, k, name);
+                let on = tab == k;
+                let ink = if on { t.accent } else { t.text_dim };
+                ui.selectable_value(&mut tab, k, egui::RichText::new(name).size(12.0).color(ink));
             }
         });
-        ui.separator();
+        ui.add_space(6.0);
+        let sep_y = ui.cursor().top();
+        ui.painter().hline((ui.max_rect().left() - 14.0)..=(ui.max_rect().right() + 14.0), sep_y, egui::Stroke::new(1.0, t.border));
+        ui.add_space(8.0);
         // Notes typed and not yet saved when another tab took over.
         if tab != DetailsTab::Notes {
             let key = egui::Id::unique(("notes", i)).with("text");
@@ -1758,11 +1867,24 @@ impl PerthApp {
                         fact(ui, tr!("col-late-finish"), show_date(s.late_finish));
                         fact(ui, tr!("col-total-float"), days_text(s.total_float_minutes, day));
                         fact(ui, tr!("col-free-float"), days_text(s.free_float_minutes, day));
-                        if s.critical {
-                            ui.label(egui::RichText::new(tr!("detail-critical")).size(12.5).color(t.red));
-                        }
-                        if s.longest_path {
-                            ui.label(egui::RichText::new(tr!("detail-longest-path")).size(12.5).color(t.text));
+                        if s.critical || s.longest_path {
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                                let badge = |ui: &mut egui::Ui, text: String, ink: egui::Color32, bg: egui::Color32| {
+                                    let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(11.5), ink);
+                                    let (pill, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(12.0, 6.0), egui::Sense::hover());
+                                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+                                    ui.painter().rect_filled(pill, theme::RADIUS, bg);
+                                    ui.painter().galley(pill.center() - galley.size() / 2.0, galley, ink);
+                                };
+                                if s.critical {
+                                    badge(ui, tr!("detail-critical"), t.red, t.red.gamma_multiply(if t.dark { 0.18 } else { 0.13 }));
+                                }
+                                if s.longest_path {
+                                    badge(ui, tr!("detail-longest-path"), t.text, t.hover);
+                                }
+                            });
                         }
                     }
                 }
@@ -1796,21 +1918,29 @@ impl PerthApp {
                         }
                     }
                     // A new predecessor: its ID, the kind and the lag.
-                    theme::section(ui, &tr!("relationship-add-title"));
+                    let add_label = theme::section(ui, &tr!("relationship-add-title"));
                     let mut add = false;
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.link.0).hint_text(tr!("relationship-id-hint")).desired_width(90.0));
-                        egui::ComboBox::from_id_salt("link-kind").selected_text(self.link.1.code()).width(48.0).show_ui(ui, |ui| {
-                            for k in [
-                                RelationshipType::FinishToStart,
-                                RelationshipType::StartToStart,
-                                RelationshipType::FinishToFinish,
-                                RelationshipType::StartToFinish,
-                            ] {
-                                ui.selectable_value(&mut self.link.1, k, k.code());
-                            }
-                        });
-                        ui.add(egui::DragValue::new(&mut self.link.2).range(-999..=999)).on_hover_text(tr!("relationship-lag-tip"));
+                        ui.add(egui::TextEdit::singleline(&mut self.link.0).hint_text(tr!("relationship-id-hint")).desired_width(86.0))
+                            .labelled_by(add_label);
+                        egui::ComboBox::from_id_salt("link-kind")
+                            .selected_text(self.link.1.code())
+                            .width(48.0)
+                            .show_ui(ui, |ui| {
+                                for k in [
+                                    RelationshipType::FinishToStart,
+                                    RelationshipType::StartToStart,
+                                    RelationshipType::FinishToFinish,
+                                    RelationshipType::StartToFinish,
+                                ] {
+                                    ui.selectable_value(&mut self.link.1, k, k.code());
+                                }
+                            })
+                            .response
+                            .labelled_by(add_label);
+                        ui.add(egui::DragValue::new(&mut self.link.2).range(-999..=999))
+                            .labelled_by(add_label)
+                            .on_hover_text(tr!("relationship-lag-tip"));
                         add = ui.button(tr!("relationship-add")).clicked();
                     });
                     if add && !self.link.0.trim().is_empty() {
@@ -1888,43 +2018,25 @@ impl PerthApp {
         }
     }
 
-    /// The rail at the right edge, icons only, as Pearl's: Details, Filters, Notes, Calendars and
-    /// Levelling. A click opens one beside it; a click on the open one closes it. A filter on
-    /// shows as a dot by the Filters icon.
-    fn side_strip(&mut self, ui: &mut egui::Ui) {
+    /// The status bar's switches for the panes at the right: a click opens one, a click on the
+    /// open one shuts it. A filter that is on shows as a dot by its icon. Laid out from the right.
+    fn side_switches(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        let rect = ui.max_rect();
-        ui.painter().vline(rect.left() + 0.5, rect.y_range(), egui::Stroke::new(1.0, t.border));
         let count = usize::from(self.options.critical_only) + usize::from(!self.options.search.trim().is_empty());
-        for (k, (side, icon, name, badge)) in [
-            (Side::Details, Icon::Info, tr!("pane-details"), 0),
-            (Side::Filters, Icon::Filter, tr!("filters"), count),
-            (Side::Notes, Icon::Pin, tr!("pane-notes"), 0),
-            (Side::Calendars, Icon::Calendar, tr!("pane-calendars"), 0),
+        for (side, icon, name, badge) in [
             (Side::Levelling, Icon::Level, tr!("pane-levelling"), 0),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let slot =
-                egui::Rect::from_min_size(egui::pos2(rect.left() + 1.0, rect.top() + 6.0 + 36.0 * k as f32), egui::vec2(rect.width() - 1.0, 34.0));
-            let response = ui.interact(slot, ui.scope_id().with(("side", k)), egui::Sense::click());
+            (Side::Calendars, Icon::Calendar, tr!("pane-calendars"), 0),
+            (Side::Notes, Icon::Pin, tr!("pane-notes"), 0),
+            (Side::Filters, Icon::Filter, tr!("filters"), count),
+            (Side::Details, Icon::Info, tr!("pane-details"), 0),
+        ] {
             let on = self.side == Some(side);
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
-            let painter = ui.painter();
-            let tile = egui::Rect::from_center_size(slot.center(), egui::vec2(30.0, 30.0));
-            if on {
-                painter.rect_filled(tile, theme::RADIUS, t.accent_soft);
-            } else if response.hovered() {
-                painter.rect_filled(tile, theme::RADIUS, t.hover);
-            }
-            let ink = if on { t.accent } else { t.text_dim };
-            icons::paint_mono(painter, egui::Rect::from_center_size(slot.center(), egui::vec2(15.0, 15.0)), icon, ink);
-            if badge > 0 {
-                painter.circle_filled(tile.right_top() + egui::vec2(-6.0, 6.0), 3.0, t.accent);
-            }
             let tip = if badge > 0 { format!("{name} ({badge})") } else { name.clone() };
-            if response.on_hover_text(tip).clicked() {
+            let response = chrome::tool_response(ui, icon, &name, &tip, true, on);
+            if badge > 0 {
+                ui.painter().circle_filled(response.rect.right_top() + egui::vec2(-4.0, 5.0), 2.5, t.accent);
+            }
+            if response.clicked() {
                 self.side = if on { None } else { Some(side) };
             }
         }
@@ -1932,7 +2044,7 @@ impl PerthApp {
 
     /// The Filters pane: find by ID or name, critical only, late bars.
     fn filters(&mut self, ui: &mut egui::Ui) {
-        if theme::pane_header(ui, Icon::Filter, &tr!("filters"), "", |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
+        if theme::pane_header(ui, &tr!("filters"), "", |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let count = usize::from(self.options.critical_only) + usize::from(!self.options.search.trim().is_empty());
@@ -2044,8 +2156,7 @@ impl PerthApp {
     /// The chart's notes: each kind listed with a button to delete it, and a form for a new one.
     fn notes_pane(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        if theme::pane_header(ui, Icon::Pin, &tr!("pane-notes"), &tr!("pane-notes-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close")))
-        {
+        if theme::pane_header(ui, &tr!("pane-notes"), &tr!("pane-notes-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let p = &self.session.project;
@@ -2157,7 +2268,7 @@ impl PerthApp {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), STATUS_HEIGHT), egui::Sense::hover());
         ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.border));
         let mut row = ui
-            .new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(12.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            .new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let ready = tr!("status-ready");
         let (text, color) = match &self.status {
             Some(Status::Info(s)) => (s.as_str(), t.text_dim),
@@ -2180,11 +2291,43 @@ impl PerthApp {
             }
             Err(_) => facts.push(tr!("status-not-scheduled")),
         }
+        let text = text.to_string();
         let mut zoom = self.zoom;
+        row.spacing_mut().item_spacing.x = 2.0;
+        // The docks' switches and the views, on the left.
+        if chrome::tool_response(&mut row, Icon::Outline, &tr!("pane-outline"), &tr!("pane-outline-tip"), true, self.outline).clicked() {
+            self.outline = !self.outline;
+        }
+        let shown = !self.options.table_hidden && !self.code;
+        let tip = if shown { tr!("activity-table-hide-tip") } else { tr!("activity-table-show-tip") };
+        if chrome::tool_response(&mut row, Icon::Table, &tr!("activity-table"), &tip, true, shown).clicked() {
+            self.options.table_hidden = shown;
+            self.code = false;
+        }
+        if chrome::tool_response(&mut row, Icon::Code, &tr!("code-view"), &tr!("code-view-tip"), true, self.code).clicked() {
+            self.code = !self.code;
+        }
+        let bar_sep = |ui: &mut egui::Ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(11.0, 12.0), egui::Sense::hover());
+            ui.painter().vline(r.center().x.round() + 0.5, r.y_range(), egui::Stroke::new(1.0, t.border));
+        };
+        bar_sep(&mut row);
+        for (icon, name, tip, view) in [
+            (Icon::Gantt, tr!("activities-view"), tr!("activities-view-tip"), View::Activities),
+            (Icon::People, tr!("resources-view"), tr!("resources-view-tip"), View::Resources),
+            (Icon::Network, tr!("network-view"), tr!("network-view-tip"), View::Network),
+        ] {
+            if chrome::tool_response(&mut row, icon, &name, &tip, true, self.view == view).clicked() {
+                self.open_view(view);
+            }
+        }
+        bar_sep(&mut row);
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 2.0;
+            self.side_switches(ui);
+            bar_sep(ui);
             // The zoom's figure opens the usual ones; a double click puts it back to 100%.
-            let percent = ui.add(egui::Label::new(egui::RichText::new(format!("{zoom}%")).color(t.text_dim).size(12.0)).sense(egui::Sense::click()));
+            let percent = quiet_text(ui, &format!("{zoom}%"), t.text_dim);
             percent.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr!("zoom-named", n = zoom)));
             if percent.double_clicked() {
                 zoom = 100;
@@ -2197,15 +2340,15 @@ impl PerthApp {
                     }
                 }
             });
-            if icon_button(ui, Icon::Plus, &tr!("zoom-in")) {
-                zoom = (zoom / 10 * 10 + 10).min(200);
+            let on = self.autosave;
+            let autosave = quiet_text(ui, &tr!("autosave"), if on { t.accent } else { t.text_dim });
+            autosave.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, tr!("autosave")));
+            if autosave.on_hover_text(if on { tr!("autosave-on-tip") } else { tr!("autosave-off-tip") }).clicked() {
+                self.toggle_autosave();
             }
-            zoom_slider(ui, &mut zoom, 110.0).on_hover_text(tr!("zoom"));
-            if icon_button(ui, Icon::Minus, &tr!("zoom-out")) {
-                zoom = (zoom.div_ceil(10) * 10).saturating_sub(10).max(50);
-            }
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new(facts.join("      ")).color(t.text_dim).size(12.0));
+            bar_sep(ui);
+            ui.label(egui::RichText::new(facts.join("   ·   ")).color(t.text_dim).size(12.0));
+            ui.add_space(10.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(text).color(color).size(12.0)).truncate());
             });
@@ -2214,33 +2357,15 @@ impl PerthApp {
     }
 }
 
-/// The status bar's zoom: a fine rail, the part up to the zoom a shade darker, a mark at 100%,
-/// and a slim handle; dragged or clicked anywhere on it. Accessible as a slider named Zoom.
-fn zoom_slider(ui: &mut egui::Ui, zoom: &mut u32, width: f32) -> egui::Response {
+/// Words in the status bar that can be clicked: a tint under the pointer, nothing otherwise.
+fn quiet_text(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 18.0), egui::Sense::click_and_drag());
-    let (lo, hi) = (50.0, 200.0);
-    let inner = rect.shrink2(egui::vec2(3.0, 0.0));
-    if let Some(p) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked()) {
-        let f = ((p.x - inner.left()) / inner.width()).clamp(0.0, 1.0);
-        // Snapped to fives, and to 100% when near it.
-        let z = (lo + f * (hi - lo)) / 5.0;
-        let z = (z.round() * 5.0) as u32;
-        *zoom = if z.abs_diff(100) <= 4 { 100 } else { z };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.0), color);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 12.0, 20.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, theme::RADIUS, t.hover);
     }
-    let x_of = |z: f32| inner.left() + (z - lo) / (hi - lo) * inner.width();
-    let y = rect.center().y;
-    let painter = ui.painter();
-    painter.line_segment([egui::pos2(inner.left(), y), egui::pos2(inner.right(), y)], egui::Stroke::new(2.0, t.header_line));
-    let x = x_of(*zoom as f32);
-    painter.line_segment([egui::pos2(inner.left(), y), egui::pos2(x, y)], egui::Stroke::new(2.0, t.text_dim.gamma_multiply(0.6)));
-    let hundred = x_of(100.0).round() + 0.5;
-    painter.line_segment([egui::pos2(hundred, y - 4.0), egui::pos2(hundred, y + 4.0)], egui::Stroke::new(1.0, t.text_dim.gamma_multiply(0.6)));
-    let handle = egui::Rect::from_center_size(egui::pos2(x, y), egui::vec2(4.0, 12.0));
-    let ink = if response.hovered() || response.dragged() { t.text } else { t.text_dim };
-    painter.rect_filled(handle, 1.0, ink);
-    let value = f64::from(*zoom);
-    response.widget_info(|| egui::WidgetInfo::slider(true, value, tr!("zoom")));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
     response
 }
 
