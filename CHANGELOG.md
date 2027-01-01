@@ -22,6 +22,11 @@ Read it before re-scheduling a plan with a new version.
   The engine's command is `project.script`.
 - Text boxes are square and have no frame: a quiet fill on a fine line, which takes the accent's colour
   while typing. The data date sits level with its label in the toolbar.
+- The Gantt chart's flow drawn anew: bars are soft tints with their names in them when they fit;
+  relationship lines leave from under a bar, turn once with a rounded corner, and light up for the
+  activity pointed at or chosen; the float is the bar's own shape, fainter, as far as it may slide;
+  summaries are a thin line; today is a hairline in the accent; the lines are the months', no longer the
+  weeks'. The chosen activity's days are marked along the ruler.
 - Signs the interface's font lacks (the arrows of a loop's message) are drawn from the code font.
 - A quieter look: the Outline is names alone; bars are flat and slimmer in softer colours, without
   outlines; relationship lines, bands and the week's lines are fainter; the code has one accent and

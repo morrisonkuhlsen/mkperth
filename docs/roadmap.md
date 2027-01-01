@@ -157,7 +157,7 @@ and the scheduling literature; see [`scheduling-parity.md`](scheduling-parity.md
   As write Perth JSON atomically. The first window: the activity table (ID, name,
   duration, early and late start and finish, total and free float) beside the Gantt chart
   (months and weeks, non-working days shaded, early bars red on the critical path, late bars
-  beneath, the float as a line, summaries as brackets, milestones as diamonds), in WBS order,
+  beneath, the float as a fainter stretch, summaries as lines, milestones as diamonds), in WBS order,
   scrolling together; Open (Ctrl+O), Sample, Schedule (F9); a status line; English and
   Brazilian Portuguese, light and dark; an offscreen snapshot example and kittest tests.
   The Activities window (#16): Details in tabs (General, Status, Relationships, Notes), notes per
