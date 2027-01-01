@@ -82,6 +82,14 @@ pub(crate) fn definitions(choice: &FontChoice, bytes: Option<Vec<u8>>, bold: Opt
         defs.font_data.insert(FACE.into(), Arc::new(FontData::from_owned(bytes).tweak(FontTweak { scale, ..FontTweak::default() })));
         defs.families.entry(FontFamily::Proportional).or_default().insert(0, FACE.into());
     }
+    // The code's face last, for the signs the others lack (the arrows of a loop's message).
+    let code = defs.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let usual = defs.families.entry(FontFamily::Proportional).or_default();
+    for face in code {
+        if !usual.contains(&face) {
+            usual.push(face);
+        }
+    }
     let mut emphasis = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if let Some(bytes) = bold.filter(|b| reads(b)) {
         defs.font_data.insert(BOLD_FACE.into(), Arc::new(FontData::from_owned(bytes).tweak(FontTweak { scale, ..FontTweak::default() })));

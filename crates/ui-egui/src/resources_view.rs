@@ -264,7 +264,7 @@ impl PerthApp {
         let top = (height * 0.4).max(200.0);
         theme::sheet(&t).show(ui, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), top));
-            if theme::pane_header(ui, Icon::People, &tr!("resources-view"), &tr!("resources-view-tip"), |ui| {
+            if theme::pane_header(ui, &tr!("resources-view"), &tr!("resources-view-tip"), |ui| {
                 theme::ghost(ui, &tr!("level-menu"), &tr!("pane-levelling-tip"), true)
             }) {
                 open_levelling = true;

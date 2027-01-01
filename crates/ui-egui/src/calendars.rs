@@ -56,9 +56,7 @@ fn day_periods(c: &Calendar) -> Vec<Period> {
 
 impl PerthApp {
     pub(crate) fn calendars_pane(&mut self, ui: &mut egui::Ui) {
-        if theme::pane_header(ui, Icon::Calendar, &tr!("pane-calendars"), &tr!("pane-calendars-tip"), |ui| {
-            icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
-        }) {
+        if theme::pane_header(ui, &tr!("pane-calendars"), &tr!("pane-calendars-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let p = &self.session.project;

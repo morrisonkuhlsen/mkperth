@@ -216,15 +216,17 @@ fn columns_are_chosen_in_filters() {
     let mut h = harness(PerthApp::default());
     h.get_by_label("Filters").click();
     h.run_steps(2);
-    // The table's titles are icons with short names; screen readers say the whole name.
+    // The table's titles are short names; screen readers say the whole name.
     use egui::accesskit::Role;
-    assert!(h.query_by_role_and_label(Role::ColumnHeader, "Late start").is_some());
-    // Late start and late finish hidden; the ID and the name can't be.
+    assert!(h.query_by_role_and_label(Role::ColumnHeader, "Early start").is_some());
+    assert!(h.query_by_role_and_label(Role::ColumnHeader, "Late start").is_none(), "the late dates wait to be asked for");
+    // Late start shown, early finish hidden; the ID and the name can't be.
     h.get_by_role_and_label(Role::CheckBox, "Late start").click();
-    h.get_by_role_and_label(Role::CheckBox, "Late finish").click();
+    h.get_by_role_and_label(Role::CheckBox, "Early finish").click();
     h.run_steps(2);
+    assert!(h.query_by_role_and_label(Role::ColumnHeader, "Late start").is_some());
     let shown: Vec<&str> = h.state().options.columns().iter().map(|(_, id, _)| *id).collect();
-    assert_eq!(shown, ["col-id", "col-name", "col-duration", "col-early-start", "col-early-finish", "col-total-float", "col-free-float"]);
+    assert_eq!(shown, ["col-id", "col-name", "col-duration", "col-early-start", "col-late-start", "col-total-float"]);
 }
 
 #[test]
@@ -271,7 +273,7 @@ fn a_band_is_added_and_deleted_in_chart_notes() {
 #[test]
 fn the_toolbar_hides_and_comes_back() {
     let mut h = harness(PerthApp::default());
-    h.get_by_label("Hide the toolbar").click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F1);
     h.run_steps(2);
     assert!(h.state().toolbar_hidden);
     assert!(h.query_by_label("Data date").is_none(), "the toolbar is gone");
@@ -385,8 +387,8 @@ fn the_backstage_opens_its_pages_and_closes() {
     h.get_by_label("Info").click();
     h.run_steps(2);
     assert_eq!(h.state().backstage, Some(Page::Info));
-    // The header's switch, and Info's own.
-    assert_eq!(h.query_all_by_label("AutoSave").count(), 2, "AutoSave lives on Info too");
+    // The status bar's switch is under the backstage; Info has its own.
+    assert_eq!(h.query_all_by_label("AutoSave").count(), 1, "AutoSave lives on Info too");
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert_eq!(h.state().backstage, None);
@@ -494,10 +496,10 @@ fn quick(app: PerthApp) -> Harness<'static, PerthApp> {
 
 // Where the sample's rows and ruler are in the 1360 × 820 window: W1, M0, A10, A20, A30 down
 // the table; the ruler's months over its days; the chart past the table.
-const TABLE_X: f32 = 200.0;
-const ROW_A10: f32 = 234.0;
-const ROW_A20: f32 = 266.0;
-const ROW_A30: f32 = 298.0;
+const TABLE_X: f32 = 300.0;
+const ROW_A10: f32 = 213.0;
+const ROW_A20: f32 = 241.0;
+const ROW_A30: f32 = 269.0;
 
 /// Dragging over rows of the table chooses them all; Ctrl and a click adds one; Delete takes
 /// every one chosen, in one change.
@@ -506,7 +508,7 @@ fn rows_are_chosen_by_dragging_and_ctrl_clicks() {
     let mut h = harness(PerthApp::default());
     let n = h.state().session.project.activities.len();
     button(&mut h, egui::pos2(TABLE_X, ROW_A10), true, egui::Modifiers::NONE);
-    for y in [260.0, 280.0, ROW_A30] {
+    for y in [ROW_A10 + 20.0, ROW_A20, ROW_A30] {
         h.event(egui::Event::PointerMoved(egui::pos2(TABLE_X + 10.0, y)));
         h.run_steps(1);
     }
@@ -546,7 +548,7 @@ fn double_clicks_on_the_chart_add_notes_and_open_details() {
     assert!(h.state().quick_note.is_none());
     // January 2027 on the ruler's months (a fresh window: the name just typed keeps the focus).
     let mut h = quick(PerthApp::default());
-    double_click(&mut h, egui::pos2(1085.0, 122.0));
+    double_click(&mut h, egui::pos2(1060.0, 113.0));
     let note = h.state().quick_note.clone().expect("a month's window");
     assert_eq!((note.month, note.from.to_string()), (true, "2027-01-01".to_string()));
     h.key_press(egui::Key::Escape);
@@ -554,7 +556,7 @@ fn double_clicks_on_the_chart_add_notes_and_open_details() {
     assert!(h.state().quick_note.is_none(), "Esc drops it");
     // A20's bar.
     let mut h = quick(PerthApp::default());
-    double_click(&mut h, egui::pos2(960.0, ROW_A20));
+    double_click(&mut h, egui::pos2(880.0, ROW_A20));
     assert_eq!((h.state().selected, h.state().side), (Some(3), Some(mkperth_ui_egui::Side::Details)));
 }
 
@@ -572,11 +574,10 @@ fn presenting_shows_the_schedule_alone() {
     assert!(!h.state().presenting && h.query_by_label("File").is_some());
 }
 
-/// The toolbar's Font group, as spreadsheets have it: a family the system offers is asked for
-/// and kept; bold once a family is chosen; a size; a face that doesn't read leaves egui's own in
-/// its place, and nothing breaks.
+/// View → Font: a family the system offers is asked for and kept; bold once a family is chosen;
+/// a size; a face that doesn't read leaves egui's own in its place, and nothing breaks.
 #[test]
-fn the_font_is_chosen_in_the_toolbar() {
+fn the_font_is_chosen_in_the_view_menu() {
     use std::sync::{Arc, Mutex};
     let saved = Arc::new(Mutex::new(Vec::new()));
     let keep = saved.clone();
@@ -587,20 +588,21 @@ fn the_font_is_chosen_in_the_toolbar() {
         ..Services::default()
     };
     let mut h = harness(PerthApp::new(services));
-    h.get_by_label("Typeface: Default").click();
-    h.run_steps(2);
-    h.get_by_label("Segoe UI").click();
-    h.run_steps(3);
+    let pick = |h: &mut Harness<'static, PerthApp>, name: &str| {
+        for label in ["View", "Font", name] {
+            h.get_by_label(label).click();
+            h.run_steps(3);
+        }
+        // The menus away, for the next pick.
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    };
+    pick(&mut h, "Segoe UI");
     assert_eq!(h.state().font.family.as_deref(), Some("Segoe UI"));
     assert_eq!(saved.lock().unwrap().last().map(String::as_str), Some("Segoe UI|10||"));
-    h.state_mut().font.bold = true;
-    h.get_by_label("Increase font size").click();
-    h.run_steps(3);
-    assert_eq!(saved.lock().unwrap().last().map(String::as_str), Some("Segoe UI|11|bold|"));
-    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Font size").click();
-    h.run_steps(2);
-    h.get_by_label("14").click();
-    h.run_steps(3);
+    pick(&mut h, "Bold");
+    assert_eq!(saved.lock().unwrap().last().map(String::as_str), Some("Segoe UI|10|bold|"));
+    pick(&mut h, "14");
     assert_eq!(saved.lock().unwrap().last().map(String::as_str), Some("Segoe UI|14|bold|"));
     assert!(h.query_by_label("File").is_some(), "still drawn");
 }
@@ -616,8 +618,8 @@ fn ties_drawn_in_the_network() {
     let at = |id: &str| {
         let i = h.state().session.project.activities.iter().position(|a| a.id == id).unwrap();
         let (c, r) = lay.place[i].unwrap();
-        // The view's top left (44, 103) and its margin of 16; boxes 168 by 64 in cells of 224 by 82.
-        egui::Rect::from_min_size(egui::pos2(44.0 + 16.0 + c as f32 * 224.0, 103.0 + 16.0 + r as f32 * 82.0), egui::vec2(168.0, 64.0))
+        // The view's top left (221, 103) and its margin of 16; boxes 168 by 64 in cells of 224 by 82.
+        egui::Rect::from_min_size(egui::pos2(221.0 + 16.0 + c as f32 * 224.0, 103.0 + 16.0 + r as f32 * 82.0), egui::vec2(168.0, 64.0))
     };
     let (m0, a20) = (at("M0"), at("A20"));
     let tied = |h: &Harness<'static, PerthApp>, kind| {
@@ -649,9 +651,9 @@ fn drag(h: &mut Harness<'static, PerthApp>, from: egui::Pos2, to: egui::Pos2) {
 }
 
 // B10, Earthworks, has 19 days of float: its bar is the blue one on its row, from 25 November.
-const ROW_B10: f32 = 394.0;
-const B10_MIDDLE: f32 = 970.0;
-const B10_FINISH_EDGE: f32 = 978.0;
+const ROW_B10: f32 = 353.0;
+const B10_MIDDLE: f32 = 911.0;
+const B10_FINISH_EDGE: f32 = 922.0;
 
 /// A bar dragged later starts on or after its new day, and the dates follow; its finish edge
 /// dragged makes it longer. Each is one undo.
@@ -710,8 +712,8 @@ fn resources_are_levelled_in_their_pane() {
 }
 
 // A10's start and finish cells, from the table's left edge: ID, name and duration before them.
-const A10_START: f32 = 426.0;
-const A10_FINISH: f32 = 506.0;
+const A10_START: f32 = 600.0;
+const A10_FINISH: f32 = 690.0;
 
 /// A double click on a start or finish cell opens a month of days over it: a day picked for
 /// the start moves A10 there (on or after), one for the finish stretches it; each one undo.
@@ -751,6 +753,8 @@ fn the_toolbar_links_indents_and_zooms() {
     let tie = |h: &Harness<'static, PerthApp>| h.state().session.project.relationships.iter().any(|r| r.predecessor == "A30" && r.successor == "B10");
     click(&mut h, egui::pos2(TABLE_X, ROW_A30), egui::Modifiers::NONE);
     click(&mut h, egui::pos2(TABLE_X, ROW_B10), egui::Modifiers::COMMAND);
+    // The tools for two rows come into the bar once they are chosen.
+    h.run_steps(2);
     h.get_by_label("Link").click();
     h.run_steps(2);
     assert!(tie(&h), "A30 → B10");
@@ -759,7 +763,8 @@ fn the_toolbar_links_indents_and_zooms() {
     assert!(!tie(&h));
     let parent =
         |h: &Harness<'static, PerthApp>, id: &str| h.state().session.project.activities.iter().find(|a| a.id == id).and_then(|a| a.parent.clone());
-    click(&mut h, egui::pos2(TABLE_X, ROW_B10 + 24.0), egui::Modifiers::NONE);
+    click(&mut h, egui::pos2(TABLE_X, ROW_B10 + 28.0), egui::Modifiers::NONE);
+    h.run_steps(2);
     h.get_by_label("Indent").click();
     h.run_steps(2);
     assert_eq!(parent(&h, "B20").as_deref(), Some("B10"));
@@ -767,6 +772,7 @@ fn the_toolbar_links_indents_and_zooms() {
     h.run_steps(2);
     assert_eq!(parent(&h, "B20").as_deref(), Some("W2"));
     click(&mut h, egui::pos2(TABLE_X, ROW_B10), egui::Modifiers::NONE);
+    h.run_steps(2);
     h.get_by_label("Indent").click();
     h.run_steps(2);
     assert_eq!(parent(&h, "B10").as_deref(), Some("W2"));
@@ -831,9 +837,13 @@ fn baselines_are_assigned_in_their_pane() {
 fn the_table_is_striped_on_asking() {
     let mut h = harness(PerthApp::default());
     assert!(!h.state().options.striped);
+    h.get_by_label("View").click();
+    h.run_steps(2);
     h.get_by_label("Striped rows").click();
     h.run_steps(2);
     assert!(h.state().options.striped);
+    h.get_by_label("View").click();
+    h.run_steps(2);
     h.get_by_label("Striped rows").click();
     h.run_steps(2);
     assert!(!h.state().options.striped && h.query_by_label("File").is_some());
@@ -961,9 +971,9 @@ fn codes_added_and_a_column_sorts() {
     h.get_by_label("Add").click();
     h.run_steps(2);
     assert!(h.state().session.project.classification.code("Phase").is_some());
-    // The title "Total float": the table's eighth column (ID 84, name 230, duration 60, four
-    // dates of 84 from x 44), in the header over the first row.
-    let (x, header_y) = (44.0 + 84.0 + 230.0 + 60.0 + 4.0 * 84.0 + 30.0, ROW_A10 - 2.0 * 32.0 - 26.0);
+    // The title "Total float": after the ID (64), the name (220), the duration (60) and two dates
+    // of 84 from x 221, in the header over the first row.
+    let (x, header_y) = (221.0 + 64.0 + 220.0 + 60.0 + 2.0 * 84.0 + 30.0, ROW_A10 - 3.0 * 28.0 - 7.0);
     click(&mut h, egui::pos2(x, header_y), egui::Modifiers::NONE);
     assert_eq!(h.state().options.sort, Some((mkperth_ui_egui::activities::SortBy::Column(7), false)));
     click(&mut h, egui::pos2(x, header_y), egui::Modifiers::NONE);
@@ -981,7 +991,7 @@ fn the_network_view() {
     h.run_steps(3);
     assert_eq!(h.state().view, mkperth_ui_egui::View::Network);
     // M0's box is the first, at the view's top left.
-    click(&mut h, egui::pos2(44.0 + 16.0 + 60.0, 103.0 + 16.0 + 30.0), egui::Modifiers::NONE);
+    click(&mut h, egui::pos2(221.0 + 16.0 + 60.0, 103.0 + 16.0 + 30.0), egui::Modifiers::NONE);
     let m0 = h.state().session.project.activities.iter().position(|a| a.id == "M0");
     assert_eq!(h.state().selected, m0);
     h.get_by_label("The whole network in view").click();
@@ -1087,11 +1097,164 @@ fn the_calculation_points_at_the_chart_and_folds() {
 #[test]
 fn compact_rows_from_the_view_menu() {
     let mut h = harness(PerthApp::default());
-    assert_eq!(h.state().options.row_height(), 32.0);
+    assert_eq!(h.state().options.row_height(), 28.0);
     h.get_by_label("View").click();
     h.run_steps(2);
     h.get_by_label("Compact rows").click();
     h.run_steps(2);
     assert!(h.state().options.compact);
-    assert_eq!(h.state().options.row_height(), 26.0);
+    assert_eq!(h.state().options.row_height(), 24.0);
+}
+
+/// The Outline: a click selects the activity, its summary's chevron folds what is under it, and
+/// its switch in the status bar (and Ctrl+B) shuts the dock.
+#[test]
+fn the_outline_selects_folds_and_shuts() {
+    use egui::accesskit::Role;
+    let mut h = harness(PerthApp::default());
+    h.get_by_role_and_label(Role::TreeItem, "B20: Foundations").click();
+    h.run_steps(2);
+    let b20 = h.state().session.project.activities.iter().position(|a| a.id == "B20");
+    assert_eq!(h.state().selected, b20);
+    let w2 = h.get_by_role_and_label(Role::TreeItem, "W2: Structure").rect();
+    click(&mut h, w2.left_center() + egui::vec2(16.0, 0.0), egui::Modifiers::NONE);
+    h.run_steps(2);
+    assert!(h.query_by_role_and_label(Role::TreeItem, "B20: Foundations").is_none(), "folded away");
+    assert!(h.query_by_role_and_label(Role::TreeItem, "C10: Masonry").is_some(), "the next summary's stay");
+    assert_eq!(h.state().selected, b20, "folding selects nothing");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+    h.run_steps(2);
+    assert!(!h.state().outline && h.query_by_role_and_label(Role::TreeItem, "W2: Structure").is_none());
+}
+
+/// The command palette: opened by its keys, a command found by parts of its name and run with
+/// Enter; Esc puts it away; opened by its button, it stays.
+#[test]
+fn the_palette_finds_and_runs_commands() {
+    let mut h = harness(PerthApp::default());
+    let keys = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    h.key_press_modifiers(keys, egui::Key::P);
+    h.run_steps(2);
+    h.get_by_label("Run a command…").type_text("rows compact");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().options.compact && h.state().palette.is_none());
+    h.get_by_label("Command palette").click();
+    h.run_steps(3);
+    assert!(h.state().palette.is_some(), "the click that opens it doesn't shut it");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(h.state().palette.as_ref().map(|p| p.chosen), Some(1));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().palette.is_none());
+}
+
+/// The window with the project's text open and the keyboard in it, the cursor at its end.
+fn coding() -> Harness<'static, PerthApp> {
+    let mut h = harness(PerthApp::default());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::E);
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::Role::MultilineTextInput, "Code").focus();
+    h.run_steps(2);
+    h
+}
+
+fn type_code(h: &mut Harness<'static, PerthApp>, text: &str) {
+    h.get_by_role(egui::Role::MultilineTextInput).type_text(text);
+    h.run_steps(3);
+}
+
+/// The text beside the chart: a line typed is an activity at once, one undo takes it back in
+/// both, and the table returns in its place.
+#[test]
+fn the_code_writes_the_schedule() {
+    let mut h = coding();
+    let count = h.state().session.project.activities.len();
+    assert!(h.query_by_label_contains("problem").is_none());
+    type_code(&mut h, "- Z1 Keys | 2d | after M9\n");
+    let p = &h.state().session.project;
+    let z = p.activities.iter().find(|a| a.id == "Z1").unwrap();
+    assert_eq!((p.activities.len(), z.duration, z.name.as_str()), (count + 1, 2, "Keys"));
+    assert!(h.state().session.schedule.is_ok());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(h.state().session.project.activities.len(), count);
+    assert!(!h.state().code_editor.text.contains("Z1"));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
+    h.run_steps(3);
+    assert!(h.state().code_editor.text.contains("- Z1 Keys | 2d | after M9"));
+    h.get_by_label("Activity table").click();
+    h.run_steps(3);
+    assert!(!h.state().code && !h.state().options.table_hidden);
+}
+
+/// What doesn't read is told and leaves the project as it was; saving or moving a bar keeps the
+/// line half typed; undo drops it before anything that landed.
+#[test]
+fn code_with_a_problem_changes_nothing() {
+    let mut h = coding();
+    let before = h.state().session.project.clone();
+    type_code(&mut h, "- Z1 Keys | after Q7 SS");
+    assert_eq!(h.state().session.project, before);
+    assert!(h.query_by_label("1 problem").is_some());
+    assert!(h.state().code_editor.problems[0].message.contains("Q7"));
+    h.state_mut().run("activity.edit", serde_json::json!({"id": "A10", "duration": 9}));
+    h.run_steps(3);
+    let text = &h.state().code_editor.text;
+    assert!(text.contains("- A10 Survey of the site | 9d |") && text.ends_with("- Z1 Keys | after Q7 SS"), "{text}");
+    assert!(h.query_by_label("1 problem").is_some());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("problem").is_none());
+    assert_eq!(h.state().session.project.activities[2].duration, 9, "what landed stays");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(h.state().session.project, before);
+}
+
+/// The IDs offered after `after`: the arrows choose, Enter writes; Esc puts them away and the
+/// keyboard stays.
+#[test]
+fn the_code_offers_ids() {
+    let mut h = coding();
+    type_code(&mut h, "- Z1 Keys | 2d | after c");
+    assert!(h.query_by_label("C10 Masonry").is_some());
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().code_editor.text.ends_with("| after C20"), "{}", h.state().code_editor.text);
+    assert!(h.state().session.project.relationships.iter().any(|r| r.predecessor == "C20" && r.successor == "Z1"));
+    type_code(&mut h, ", ");
+    assert!(h.query_by_label("M0 Project start").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("M0 Project start").is_none());
+    type_code(&mut h, "plumb");
+    h.get_by_label("C30 Plumbing rough-in").click();
+    h.run_steps(4);
+    assert!(h.state().code_editor.text.ends_with("| after C20, C30"), "{}", h.state().code_editor.text);
+    // Signs no interface font may have are only drawn, never a crash in the window.
+    type_code(&mut h, " \n");
+    assert!(h.query_by_label_contains("problem").is_none());
+}
+
+/// The cursor on a line chooses its activity, and the activity stays chosen when a line above
+/// it is added; the day a bar is held at is in the text.
+#[test]
+fn the_code_and_the_selection_keep_together() {
+    let mut h = coding();
+    let id = |h: &Harness<'static, PerthApp>| h.state().selected.map(|i| h.state().session.project.activities[i].id.clone());
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    assert_eq!(id(&h).as_deref(), Some("M9"));
+    h.key_press(egui::Key::Home);
+    h.run_steps(1);
+    type_code(&mut h, "- Z1 Keys | 2d\n");
+    assert_eq!(id(&h).as_deref(), Some("M9"));
+    h.state_mut().run("activity.edit", serde_json::json!({"id": "B10", "constraint": {"type": "start-on-or-after", "date": "2026-12-07"}}));
+    h.run_steps(3);
+    assert!(h.state().code_editor.text.contains("- B10 Earthworks | 6d | from 2026-12-07 | after A10 FS+10"));
 }

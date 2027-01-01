@@ -139,6 +139,11 @@ and the scheduling literature; see [`scheduling-parity.md`](scheduling-parity.md
   `BaselineProject` with the project's current baseline.
 
 ## M3 — the Activities window
+- The window laid out as a code editor: the menus in one title bar, the views as tabs over a bar
+  of tools, docks resized at their edges (the Outline at the left, the calculation under the view,
+  one pane at the right) opened from the status bar, and a command palette (Ctrl+Shift+P).
+  The project is also edited as text beside the chart (Ctrl+E, `project.script`). It
+  takes the place of the header, toolbar and rails described below.
 - *Started:* a quiet header as in an online spreadsheet (the mark, the project's name and
   whether it is saved, the File, Edit, Project and View menus under it, search, theme and the
   Schedule button) over one slim toolbar of small icons (undo and redo, add and delete, what the

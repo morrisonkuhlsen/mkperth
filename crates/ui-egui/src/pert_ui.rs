@@ -105,8 +105,7 @@ impl PerthApp {
 
     pub(crate) fn pert_pane(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        if theme::pane_header(ui, Icon::Pert, &tr!("pane-pert"), &tr!("pane-pert-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close")))
-        {
+        if theme::pane_header(ui, &tr!("pane-pert"), &tr!("pane-pert-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let analysis = self.pert_analysis();

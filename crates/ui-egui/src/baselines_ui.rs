@@ -11,9 +11,7 @@ use crate::{PerthApp, icon_button};
 impl PerthApp {
     pub(crate) fn baselines_pane(&mut self, ui: &mut egui::Ui) {
         let t = Tokens::get(ui.ctx());
-        if theme::pane_header(ui, Icon::Calendar, &tr!("pane-baselines"), &tr!("pane-baselines-tip"), |ui| {
-            icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))
-        }) {
+        if theme::pane_header(ui, &tr!("pane-baselines"), &tr!("pane-baselines-tip"), |ui| icon_button(ui, Icon::ChevronRight, &tr!("pane-close"))) {
             self.side = None;
         }
         let p = &self.session.project;

@@ -1,21 +1,22 @@
-//! The File backstage, as MK Sigma's and MK aeGIS's: a page over the window under the header. On
-//! the left, a column in Morrison Kühlsen's ink with its wordmark, MK Perth's name and motto, and
-//! the places, grouped (Start: Home, New, Open; This project: Info, Save, Save As, Export;
-//! MK Perth: About, Exit). On the right, the place's page, with Back in its corner (Esc too) and
-//! the splash's lilac artwork fading in along a wide window's edge. The page only reports what was
-//! asked for; the app does it.
+//! The File backstage: a page over the window under the title bar, as quiet as the rest of it. On
+//! the left, a dock with the places, grouped (Start: Home, New, Open; This project: Info, Save,
+//! Save As, Export; MK Perth: About, Exit), the house's wordmark at its foot; on the right, the
+//! place's page in one column of plain rows, with Back in its corner (Esc too). The page only
+//! reports what was asked for; the app does it.
 
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use mkperth_engine::i18n::tr;
 
 use crate::icons::{self, Icon};
-use crate::splash::{self, BRAND, INK, ON_INK, ON_INK_SOFT};
-use crate::theme::Tokens;
+use crate::splash;
+use crate::theme::{self, Tokens};
 
 /// The column's width.
-const COLUMN: f32 = 248.0;
+const COLUMN: f32 = 220.0;
+/// The page's column, at its widest.
+const PAGE: f32 = 620.0;
 /// How many recent projects the backstage lists.
 pub const RECENT: usize = 12;
 
@@ -71,15 +72,6 @@ pub(crate) struct View<'a> {
     pub selected: Option<&'a str>,
 }
 
-/// The column's tokens: ink for text and the lilac for accents, to paint icons on it.
-fn on_ink(t: &Tokens, on: bool) -> Tokens {
-    let mut ink = *t;
-    ink.text = if on { ON_INK } else { ON_INK_SOFT };
-    ink.text_dim = ink.text;
-    ink.accent = if on { ON_INK } else { BRAND };
-    ink
-}
-
 pub(crate) fn show(ui: &mut Ui, view: &View) -> Option<Action> {
     let t = Tokens::get(ui.ctx());
     let mut action = None;
@@ -92,34 +84,14 @@ pub(crate) fn show(ui: &mut Ui, view: &View) -> Option<Action> {
     let area = Rect::from_min_max(pos2(screen.left(), below.top()), screen.max);
     let column = Rect::from_min_size(area.min, vec2(COLUMN, area.height()));
     let edges = ui.painter().with_clip_rect(screen);
-    edges.rect_filled(column, 0.0, INK);
-    edges.rect_filled(Rect::from_min_max(pos2(column.right(), area.top()), area.max), 0.0, t.window);
-    let art = artwork(&edges, area, t.window);
+    edges.rect_filled(column, 0.0, t.paper);
+    edges.rect_filled(Rect::from_min_max(pos2(column.right(), area.top()), area.max), 0.0, t.grid_bg);
+    edges.vline(column.right() - 0.5, column.y_range(), Stroke::new(1.0, t.border));
 
     let mut col = ui.new_child(egui::UiBuilder::new().max_rect(column).layout(egui::Layout::top_down(egui::Align::Min)));
     col.set_clip_rect(column);
     col.spacing_mut().item_spacing.y = 0.0;
-    col.add_space(26.0);
-    // The house's mark, then the program's name and motto.
-    col.horizontal(|ui| {
-        ui.add_space(28.0);
-        if let Some(texture) = splash::wordmark(ui.ctx()) {
-            let width = COLUMN - 70.0;
-            let size = vec2(width, width * texture.size_vec2().y / texture.size_vec2().x.max(1.0));
-            ui.add(egui::Image::new((texture.id(), size)).tint(ON_INK)).on_hover_text("Morrison Kühlsen");
-        }
-    });
-    col.add_space(18.0);
-    col.horizontal(|ui| {
-        ui.add_space(30.0);
-        ui.label(RichText::new(splash::NAME).size(20.0).color(ON_INK));
-    });
-    col.add_space(2.0);
-    col.horizontal(|ui| {
-        ui.add_space(30.0);
-        ui.label(RichText::new(splash::MOTTO).italics().size(12.0).color(ON_INK_SOFT));
-    });
-    col.add_space(26.0);
+    col.add_space(8.0);
     let mut go = |ui: &mut Ui, icon: Icon, label: &str, on: bool, then: Action| {
         if place(ui, &t, icon, label, on) {
             action = Some(then);
@@ -136,24 +108,28 @@ pub(crate) fn show(ui: &mut Ui, view: &View) -> Option<Action> {
     go(&mut col, Icon::Save, &tr!("backstage-save-as"), false, Action::SaveAs);
     go(&mut col, Icon::Share, &tr!("backstage-export"), view.page == Page::Export, Action::Page(Page::Export));
     col.add_space(10.0);
-    caption(&mut col, "MK PERTH");
+    caption(&mut col, splash::NAME);
     go(&mut col, Icon::Mark, &tr!("backstage-about"), view.page == Page::About, Action::Page(Page::About));
     go(&mut col, Icon::ChevronLeft, &tr!("backstage-exit"), false, Action::Exit);
-    // The house's line at the column's foot.
-    let foot = pos2(column.left() + 30.0, column.bottom() - 22.0);
-    col.painter().text(foot, Align2::LEFT_BOTTOM, tr!("splash-house"), FontId::proportional(11.5), ON_INK_SOFT);
-    col.painter().text(foot + vec2(0.0, 15.0), Align2::LEFT_BOTTOM, "morrisonkuhlsen.com", FontId::proportional(11.5), ON_INK);
+    // The house's wordmark at the column's foot.
+    if let Some(texture) = splash::wordmark(ui.ctx()) {
+        let width = 104.0;
+        let size = vec2(width, width * texture.size_vec2().y / texture.size_vec2().x.max(1.0));
+        let at = Rect::from_min_size(pos2(column.left() + 16.0, column.bottom() - 16.0 - size.y), size);
+        egui::Image::new((texture.id(), size)).tint(t.text_dim).paint_at(&col, at);
+    }
 
-    // The page stops before the artwork, when there is one.
-    let right = art.map_or(area.right(), |a| a.left() + a.width() * 0.25);
-    let content = Rect::from_min_max(pos2(column.right() + 48.0, area.top() + 30.0), pos2(right - 28.0, area.bottom()));
+    // The page in the middle of what is left, no wider than reads well.
+    let room = (area.right() - column.right() - 64.0).max(200.0);
+    let width = room.min(PAGE);
+    let left = (column.right() + 32.0 + (room - width) / 2.0).round();
+    let content = Rect::from_min_max(pos2(left, area.top() + 56.0), pos2(left + width, area.bottom()));
     let mut page = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
     page.set_clip_rect(content.expand2(vec2(8.0, 0.0)));
     // Back to the activities, in the page's corner.
-    let corner = Rect::from_min_size(pos2(content.right() - 240.0, content.top() - 6.0), vec2(240.0, 32.0));
+    let corner = Rect::from_min_max(pos2(area.right() - 260.0, area.top() + 6.0), pos2(area.right() - 10.0, area.top() + 30.0));
     let mut back = ui.new_child(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)));
-    let button = back.add(egui::Button::new(RichText::new(tr!("backstage-back")).size(13.5)).min_size(vec2(0.0, 30.0)));
-    if button.on_hover_text("Esc").clicked() {
+    if theme::ghost(&mut back, &tr!("backstage-back"), "Esc", true) {
         action = Some(Action::Back);
     }
     let page_action = egui::ScrollArea::vertical().id_salt("backstage").auto_shrink([false, false]).show(&mut page, |ui| pages(ui, view)).inner;
@@ -172,8 +148,8 @@ fn pages(ui: &mut Ui, view: &View) -> Option<Action> {
                 heading(ui, &tr!("new-menu"), &tr!("backstage-new-line"));
             }
             section(ui, &tr!("backstage-start"));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 if card(ui, Icon::Page, &tr!("backstage-blank"), &tr!("backstage-blank-line")) {
                     action = Some(Action::Blank);
                 }
@@ -185,7 +161,7 @@ fn pages(ui: &mut Ui, view: &View) -> Option<Action> {
                 }
             });
             if view.page == Page::Home {
-                ui.add_space(30.0);
+                ui.add_space(24.0);
                 section(ui, &tr!("backstage-recent"));
                 if let Some(a) = recent(ui, view.recent) {
                     action = Some(a);
@@ -194,8 +170,7 @@ fn pages(ui: &mut Ui, view: &View) -> Option<Action> {
         }
         Page::Open => {
             heading(ui, &tr!("open"), &tr!("backstage-open-line"));
-            let browse = egui::Button::new(RichText::new(tr!("backstage-browse")).size(14.0).color(INK)).fill(BRAND).min_size(vec2(130.0, 34.0));
-            if ui.add(browse).on_hover_text("Ctrl+O").clicked() {
+            if ui.button(tr!("backstage-browse")).on_hover_text("Ctrl+O").clicked() {
                 action = Some(Action::Browse);
             }
             ui.add_space(28.0);
@@ -207,8 +182,8 @@ fn pages(ui: &mut Ui, view: &View) -> Option<Action> {
         Page::Info => {
             let path = view.file_path.map_or_else(|| tr!("backstage-not-saved"), |p| p.display().to_string());
             heading(ui, view.name, &path);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 fact(ui, &tr!("backstage-activities"), &view.activities.to_string());
                 fact(ui, &tr!("backstage-relationships"), &view.relationships.to_string());
                 fact(ui, &tr!("resources-view"), &view.resources.to_string());
@@ -229,17 +204,17 @@ fn pages(ui: &mut Ui, view: &View) -> Option<Action> {
         }
         Page::About => {
             heading(ui, splash::NAME, &tr!("splash-tagline"));
-            ui.label(RichText::new(splash::MOTTO).italics().size(15.0).color(t.text_dim));
+            ui.label(RichText::new(splash::MOTTO).italics().size(13.0).color(t.text_dim));
             ui.add_space(14.0);
-            ui.label(RichText::new(tr!("splash-version", version = env!("CARGO_PKG_VERSION"))).size(14.0).color(t.text));
-            ui.label(RichText::new(tr!("splash-house")).size(14.0).color(t.text));
+            ui.label(RichText::new(tr!("splash-version", version = env!("CARGO_PKG_VERSION"))).size(13.0).color(t.text));
+            ui.label(RichText::new(tr!("splash-house")).size(13.0).color(t.text));
             ui.add_space(14.0);
             ui.label(RichText::new(tr!("backstage-about-line")).size(13.0).color(t.text_dim));
         }
         Page::Export => {
             heading(ui, &tr!("backstage-export"), &tr!("backstage-export-line"));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 if card(ui, Icon::Share, &tr!("backstage-export-p6"), &tr!("backstage-export-p6-line")) {
                     action = Some(Action::Export(mkperth_engine::Format::P6));
                 }
@@ -265,79 +240,58 @@ fn pages(ui: &mut Ui, view: &View) -> Option<Action> {
     action
 }
 
-/// A place in the column: a bar, lilac when it is the page shown.
+/// A place in the column: a row, tinted when it is the page shown.
 fn place(ui: &mut Ui, t: &Tokens, icon: Icon, label: &str, on: bool) -> bool {
-    let (slot, response) = ui.allocate_exact_size(vec2(COLUMN, 38.0), Sense::click());
+    let (slot, response) = ui.allocate_exact_size(vec2(COLUMN, 28.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-    let bar = slot.shrink2(vec2(14.0, 3.0));
+    let bar = slot.shrink2(vec2(6.0, 1.0));
     if on {
-        ui.painter().rect_filled(bar, 0.0, BRAND);
+        ui.painter().rect_filled(bar, theme::RADIUS, t.pressed);
     } else if response.hovered() {
-        ui.painter().rect_filled(bar, 0.0, Color32::from_white_alpha(18));
+        ui.painter().rect_filled(bar, theme::RADIUS, t.hover);
     }
-    // On the lilac, the ink; on the ink, white and the lilac.
-    let mut ink = on_ink(t, false);
-    let color = if on { INK } else { ON_INK_SOFT };
-    if on {
-        ink.text = INK;
-        ink.text_dim = INK;
-        ink.accent = INK;
-    }
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(bar.left() + 22.0, bar.center().y), vec2(16.0, 16.0)), icon, &ink);
-    ui.painter().text(pos2(bar.left() + 44.0, bar.center().y), Align2::LEFT_CENTER, label, FontId::proportional(14.5), color);
+    let ink = if on || response.hovered() { t.text } else { t.text_dim };
+    icons::paint_mono(ui.painter(), Rect::from_center_size(pos2(bar.left() + 17.0, bar.center().y), vec2(14.0, 14.0)), icon, ink);
+    ui.painter().text(pos2(bar.left() + 34.0, bar.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), ink);
     response.clicked()
 }
 
 /// A caption over a group of places.
 fn caption(ui: &mut Ui, text: &str) {
+    let t = Tokens::get(ui.ctx());
     let (slot, _) = ui.allocate_exact_size(vec2(COLUMN, 26.0), Sense::hover());
-    ui.painter().text(pos2(slot.left() + 30.0, slot.bottom() - 6.0), Align2::LEFT_BOTTOM, text, FontId::proportional(11.0), ON_INK_SOFT);
-}
-
-/// The splash's artwork along the right of a wide window, fading into the page from its left
-/// edge. Its rectangle, when there is room for it.
-fn artwork(painter: &egui::Painter, area: Rect, page: Color32) -> Option<Rect> {
-    let width = (area.width() - COLUMN) * 0.36;
-    if area.width() < 1100.0 || width < 280.0 {
-        return None;
-    }
-    let rect = Rect::from_min_max(pos2(area.right() - width, area.top()), area.max);
-    splash::artwork(&painter.with_clip_rect(rect), rect, rect.height() / 400.0);
-    // The page's colour over its left part, solid at the edge and gone by the middle.
-    let fade = Rect::from_min_max(rect.min, pos2(rect.left() + rect.width() * 0.55, rect.bottom()));
-    let clear = Color32::from_rgba_unmultiplied(page.r(), page.g(), page.b(), 0);
-    let white = egui::epaint::WHITE_UV;
-    let mut mesh = egui::Mesh::default();
-    mesh.vertices.extend([
-        egui::epaint::Vertex { pos: fade.left_top(), uv: white, color: page },
-        egui::epaint::Vertex { pos: fade.right_top(), uv: white, color: clear },
-        egui::epaint::Vertex { pos: fade.left_bottom(), uv: white, color: page },
-        egui::epaint::Vertex { pos: fade.right_bottom(), uv: white, color: clear },
-    ]);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    painter.add(mesh);
-    Some(rect)
+    ui.painter().text(
+        pos2(slot.left() + 16.0, slot.bottom() - 6.0),
+        Align2::LEFT_BOTTOM,
+        text,
+        FontId::proportional(11.5),
+        t.text_dim.gamma_multiply(0.8),
+    );
 }
 
 fn heading(ui: &mut Ui, title: &str, line: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(title).size(30.0).color(t.text));
-    ui.label(RichText::new(line).size(14.0).color(t.text_dim));
-    ui.add_space(22.0);
+    ui.label(RichText::new(title).size(20.0).color(t.text));
+    ui.label(RichText::new(line).size(13.0).color(t.text_dim));
+    ui.add_space(20.0);
 }
 
 fn section(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(text).size(12.0).color(t.text_dim));
-    ui.add_space(8.0);
+    ui.add_space(3.0);
+    let y = ui.cursor().top();
+    ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, t.border));
+    ui.add_space(6.0);
 }
 
-/// A large card to start something: an icon in a round badge, a title and a line about it.
+/// A row to start something: an icon, a title and a line about it under it.
 fn card(ui: &mut Ui, icon: Icon, title: &str, text: &str) -> bool {
     let t = Tokens::get(ui.ctx());
-    let size = vec2(236.0, 142.0);
     let enabled = ui.is_enabled();
+    let width = ui.available_width();
+    let galley = ui.painter().layout(text.to_string(), FontId::proportional(12.0), t.text_dim, width - 52.0);
+    let size = vec2(width, galley.size().y + 34.0);
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, title));
     let hot = response.hovered() && enabled;
@@ -345,34 +299,23 @@ fn card(ui: &mut Ui, icon: Icon, title: &str, text: &str) -> bool {
     if !enabled {
         p.set_opacity(0.45);
     }
-    p.rect_filled(rect, 0.0, t.ribbon);
-    p.rect_stroke(rect, 0.0, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { BRAND } else { t.border }), egui::StrokeKind::Inside);
-    let badge = pos2(rect.left() + 34.0, rect.top() + 34.0);
-    p.circle_filled(badge, 18.0, if hot { BRAND } else { t.accent_soft });
-    let mut tokens = t;
     if hot {
-        tokens.text = INK;
-        tokens.text_dim = INK;
-        tokens.accent = INK;
+        p.rect_filled(rect, theme::RADIUS, t.hover);
     }
-    icons::paint(&p, Rect::from_center_size(badge, vec2(18.0, 18.0)), icon, &tokens);
-    p.text(pos2(rect.left() + 18.0, rect.top() + 66.0), Align2::LEFT_TOP, title, FontId::proportional(15.5), t.text);
-    let galley = p.layout(text.to_string(), FontId::proportional(12.5), t.text_dim, size.x - 36.0);
-    p.galley(pos2(rect.left() + 18.0, rect.top() + 88.0), galley, t.text_dim);
+    let mark = Rect::from_center_size(pos2(rect.left() + 19.0, rect.top() + 17.0), vec2(16.0, 16.0));
+    icons::paint_mono(&p, mark, icon, if hot { t.text } else { t.text_dim });
+    p.text(pos2(rect.left() + 40.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), t.text);
+    p.galley(pos2(rect.left() + 40.0, rect.top() + 27.0), galley, t.text_dim);
     response.clicked() && enabled
 }
 
-/// One fact about the project on Info: a card of a fixed size with its name over its value.
+/// One fact about the project on Info: its name, and its value after it.
 fn fact(ui: &mut Ui, name: &str, value: &str) {
     let t = Tokens::get(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(200.0, 72.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 0.0, t.ribbon);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-    p.text(pos2(rect.left() + 16.0, rect.top() + 12.0), Align2::LEFT_TOP, name, FontId::proportional(12.0), t.text_dim);
-    let size = if value.chars().count() > 16 { 14.0 } else { 20.0 };
-    let galley = p.layout(value.to_string(), FontId::proportional(size), t.text, rect.width() - 32.0);
-    p.galley(pos2(rect.left() + 16.0, rect.top() + 32.0), galley, t.text);
+    p.text(rect.left_center(), Align2::LEFT_CENTER, name, FontId::proportional(13.0), t.text_dim);
+    p.text(rect.left_center() + vec2(200.0, 0.0), Align2::LEFT_CENTER, value, FontId::proportional(13.0), t.text);
 }
 
 /// How long ago, in words: "just now", "5 min ago", "3 h ago", "yesterday", "2 days ago".
@@ -395,7 +338,7 @@ fn recent(ui: &mut Ui, files: &[PathBuf]) -> Option<Action> {
         return None;
     }
     let mut action = None;
-    let width = ui.available_width().min(760.0);
+    let width = ui.available_width();
     for path in files {
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         let folder = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
@@ -404,15 +347,15 @@ fn recent(ui: &mut Ui, files: &[PathBuf]) -> Option<Action> {
         let (rect, response) = ui.allocate_exact_size(vec2(width, 44.0), if exists { Sense::click() } else { Sense::hover() });
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, exists, &name));
         if response.hovered() && exists {
-            ui.painter().rect_filled(rect, 0.0, t.accent_soft);
+            ui.painter().rect_filled(rect, theme::RADIUS, t.hover);
         }
         let mut p = ui.painter().clone();
         if !exists {
             p.set_opacity(0.45);
         }
-        icons::paint(&p, Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(18.0, 18.0)), Icon::Gantt, &t);
-        p.text(pos2(rect.left() + 46.0, rect.center().y - 8.0), Align2::LEFT_CENTER, &name, FontId::proportional(14.0), t.text);
-        p.text(pos2(rect.left() + 46.0, rect.center().y + 9.0), Align2::LEFT_CENTER, &folder, FontId::proportional(11.5), t.text_dim);
+        icons::paint_mono(&p, Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), vec2(16.0, 16.0)), Icon::Gantt, t.text_dim);
+        p.text(pos2(rect.left() + 40.0, rect.center().y - 8.0), Align2::LEFT_CENTER, &name, FontId::proportional(13.0), t.text);
+        p.text(pos2(rect.left() + 40.0, rect.center().y + 9.0), Align2::LEFT_CENTER, &folder, FontId::proportional(11.5), t.text_dim);
         let when = changed.unwrap_or_else(|| tr!("backstage-not-found"));
         p.text(pos2(rect.right() - 14.0, rect.center().y), Align2::RIGHT_CENTER, when, FontId::proportional(12.0), t.text_dim);
         if response.clicked() && exists {

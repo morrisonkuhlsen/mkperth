@@ -11,21 +11,21 @@ use crate::show_date;
 use crate::theme::Tokens;
 
 /// A row's height, comfortable; compact rows are shorter.
-const ROW: f32 = 32.0;
-const ROW_COMPACT: f32 = 26.0;
-const HEADER: f32 = 44.0;
+const ROW: f32 = 28.0;
+const ROW_COMPACT: f32 = 24.0;
+pub(crate) const HEADER: f32 = 40.0;
 
 /// The table's columns: a message id and a width. The ID and the name are always shown.
 pub const COLUMNS: [(&str, f32); 18] = [
-    ("col-id", 84.0),
-    ("col-name", 230.0),
+    ("col-id", 64.0),
+    ("col-name", 220.0),
     ("col-duration", 60.0),
     ("col-early-start", 84.0),
     ("col-early-finish", 84.0),
     ("col-late-start", 84.0),
     ("col-late-finish", 84.0),
-    ("col-total-float", 72.0),
-    ("col-free-float", 72.0),
+    ("col-total-float", 88.0),
+    ("col-free-float", 88.0),
     ("col-bl-start", 84.0),
     ("col-bl-finish", 84.0),
     ("col-start-variance", 72.0),
@@ -43,8 +43,9 @@ fn numeric(k: usize) -> bool {
     matches!(k, 2 | 7 | 8 | 11..=17)
 }
 
-/// The columns hidden at first: the baseline's, until asked for.
-pub const HIDDEN: [bool; 18] = [false, false, false, false, false, false, false, false, false, true, true, true, true, true, true, true, true, true];
+/// The columns hidden at first, until asked for: the late dates and the free float, the
+/// baseline's and the costs.
+pub const HIDDEN: [bool; 18] = [false, false, false, false, false, true, true, false, true, true, true, true, true, true, true, true, true, true];
 
 /// A table cell that can be edited in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,7 +336,7 @@ pub const MAX_SCALE: f32 = 80.0;
 
 /// The narrowest the table may be dragged (its ID column), and the chart beside it.
 const MIN_TABLE: f32 = 84.0;
-const MIN_CHART: f32 = 120.0;
+pub(crate) const MIN_CHART: f32 = 120.0;
 /// How far an arrow key moves the table's edge.
 const EDGE_STEP: f32 = 8.0;
 
@@ -508,6 +509,12 @@ pub(crate) fn layout(session: &Session, options: &Options) -> (Vec<(usize, usize
 /// Paints the view in the space given. A double click on an ID, a name or a duration edits it in
 /// place: Enter or leaving the cell keeps the text, Esc drops it. Presenting, the table's edge
 /// with the chart stays where it is.
+/// A short column name with its first letter a capital.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
 pub(crate) fn show(
     ui: &mut egui::Ui,
     session: &Session,
@@ -604,13 +611,13 @@ pub(crate) fn show(
     let mut x = header.left();
     for &(k, id, w) in &columns {
         let cell = Rect::from_min_size(pos2(x, header.top()), vec2(w, HEADER));
-        // A column's title is an icon over a short name in small letters, the whole name in its
-        // hint and for screen readers; a code's or a field's column is named with its own name.
+        // A column's title is a short name, the whole one in its hint and for screen readers; a
+        // code's or a field's column is named with its own name.
         let custom = k.checked_sub(COLUMNS.len()).and_then(|n| options.custom_columns.get(n));
-        let (name, short, glyph) = match custom {
-            Some(c @ Custom::Code(_)) => (c.name().to_string(), c.name().to_string(), crate::icons::ColumnGlyph::Code),
-            Some(c @ Custom::Field(_)) => (c.name().to_string(), c.name().to_string(), crate::icons::ColumnGlyph::Field),
-            None => (tr!(id), tr!(&format!("{id}-short")), crate::icons::ColumnGlyph::Own(k)),
+        let (name, short) = match custom {
+            Some(c) => (c.name().to_string(), c.name().to_string()),
+            None if k == 0 => (tr!(id), tr!("col-id-short").to_uppercase()),
+            None => (tr!(id), capital(&tr!(&format!("{id}-short")))),
         };
         // The column the rows are sorted by: a small triangle at its right, up or down.
         let sorted = options.sort.as_ref().filter(|(by, _)| options.sort_key(k).as_ref() == Some(by)).map(|(_, down)| *down);
@@ -618,25 +625,15 @@ pub(crate) fn show(
         let room = if sorted.is_some() { 20.0 } else { 9.0 };
         let clip = cell.shrink(1.0).intersect(Rect::from_min_max(header.min, pos2(chart_left - 1.0, header.bottom())));
         let clipped = painter.with_clip_rect(clip);
-        // Figures' titles at the right, over their figures; the others at the left. The names
-        // stand at the foot of the header, with the chart's days.
-        let mut job = egui::text::LayoutJob::single_section(
-            short,
-            egui::TextFormat { font_id: FontId::proportional(10.5), color: t.header_text, extra_letter_spacing: 0.4, ..Default::default() },
-        );
+        // Figures' titles at the right, over their figures; the others at the left.
+        let mut job = egui::text::LayoutJob::simple_singleline(short, FontId::proportional(12.0), t.header_text);
         job.wrap = egui::text::TextWrapping::truncate_at_width((w - room - 6.0).max(1.0));
         let title = painter.layout_job(job);
         let right = x + w - room;
         let x_title = if numeric(k) { right - title.size().x } else { x + 8.0 };
-        clipped.galley(pos2(x_title, header.bottom() - 10.0 - title.size().y / 2.0), title, t.header_text);
-        let icon_size = 15.0;
-        let x_icon = if numeric(k) { right - icon_size } else { x + 8.0 };
-        let icon = Rect::from_min_size(pos2(x_icon, header.top() + 7.0), vec2(icon_size, icon_size));
-        if clip.contains_rect(icon) {
-            crate::icons::column(&clipped, icon, glyph, &t);
-        }
+        clipped.galley(pos2(x_title, header.center().y - title.size().y / 2.0), title, t.header_text);
         if let Some(down) = sorted {
-            let c = pos2(x + w - 9.0, icon.center().y);
+            let c = pos2(x + w - 9.0, header.center().y);
             let (tip, base) = if down { (c.y + 3.0, c.y - 2.0) } else { (c.y - 3.0, c.y + 2.0) };
             clipped.add(egui::Shape::convex_polygon(vec![pos2(c.x - 4.0, base), pos2(c.x + 4.0, base), pos2(c.x, tip)], t.accent, Stroke::NONE));
         }
@@ -808,18 +805,17 @@ pub(crate) fn show(
                 painter.rect_filled(Rect::from_min_max(pos2(xd, body.top()), pos2(xd + scale, body.bottom())), 0.0, t.header_bg);
             }
             if weekly && d.weekday().index() == 0 {
-                painter.vline(xd, body.y_range(), Stroke::new(1.0, t.gridline.gamma_multiply(0.7)));
+                painter.vline(xd, body.y_range(), Stroke::new(1.0, t.gridline.gamma_multiply(0.45)));
             }
         }
         for b in &session.project.bands {
             let color = note_color(&b.color, t.blue);
             let (l, r) = (x_of(b.from.days(), chart_left), x_of(b.to.days(), chart_left) + scale);
-            painter.rect_filled(Rect::from_min_max(pos2(l, body.top()), pos2(r, body.bottom())), 0.0, color.gamma_multiply(0.10));
-            painter.vline(l, body.y_range(), Stroke::new(1.0, color.gamma_multiply(0.35)));
+            painter.rect_filled(Rect::from_min_max(pos2(l, body.top()), pos2(r, body.bottom())), 0.0, color.gamma_multiply(0.07));
         }
         for m in &session.project.markers {
             let x = x_of(m.date.days(), chart_left) + scale / 2.0;
-            let color = note_color(&m.color, t.orange);
+            let color = note_color(&m.color, t.orange).gamma_multiply(0.8);
             painter.extend(egui::Shape::dashed_line(
                 &[pos2(x, body.top()), pos2(x, body.bottom())],
                 Stroke::new(1.0, color.gamma_multiply(0.8)),
@@ -972,7 +968,7 @@ pub(crate) fn show(
             // The row under the pointer tinted across the table and the chart, as a ruler laid on it.
             let hovered = !chosen && response.hovered() && dragging.is_none() && band.is_none();
             let fill = if chosen {
-                t.accent_soft
+                t.chosen
             } else if hovered {
                 plain(n, is_summary(i)).lerp_to_gamma(t.hover, 0.5)
             } else {
@@ -1000,7 +996,7 @@ pub(crate) fn show(
         }
         for m in &session.project.markers {
             let y = view.top() + 6.0 + (view.height() - 60.0).max(0.0) * f32::from(m.label_at) / 100.0;
-            turned(x_of(m.date.days(), chart_left) + scale / 2.0 + 1.0, y, &m.name, note_color(&m.color, t.orange));
+            turned(x_of(m.date.days(), chart_left) + scale / 2.0 + 1.0, y, &m.name, note_color(&m.color, t.orange).gamma_multiply(0.85));
         }
         // The relationship lines, under the bars, from the predecessor's start or finish to the
         // successor's; rows scrolled out of view still anchor them, clipped to the chart.
@@ -1042,11 +1038,11 @@ pub(crate) fn show(
                 let critical = schedule.activities.get(p).is_some_and(|s| s.critical) && schedule.activities.get(q).is_some_and(|s| s.critical);
                 let lit = options.focus.is_some_and(|f| f == (p, q) || f == (q, p));
                 let (color, width) = if lit {
-                    (t.accent, 2.2)
+                    (t.accent, 1.6)
                 } else if critical {
-                    (t.red.gamma_multiply(0.55), 1.3)
+                    (t.red.gamma_multiply(0.45), 1.0)
                 } else {
-                    (t.text_dim.gamma_multiply(0.55), 1.3)
+                    (t.text_dim.gamma_multiply(0.4), 1.0)
                 };
                 link(&painter, (x0, y0), (x1, y1), from_finish, to_start, color, width, row_h / 2.0);
             }
@@ -1064,7 +1060,7 @@ pub(crate) fn show(
                 .map_or(session.project.calendar.day_minutes(), |c| c.day_minutes());
             let duration = if summary { String::new() } else { crate::days_text(a.working_minutes(day), day) };
             // The float in red only when it is negative: behind its finish. The critical path is
-            // the dot by the name.
+            // the chart's to show.
             let float_color = if s.total_float_minutes < 0 { t.red } else { t.cell_text };
             let b = baseline.get(a.id.as_str()).copied();
             let v = variances.get(i).copied().flatten();
@@ -1124,10 +1120,6 @@ pub(crate) fn show(
                     crate::fonts::strong(&painter, at, align, &text, 12.5, color);
                 } else {
                     painter.text(at, align, &text, FontId::proportional(12.5), color);
-                }
-                // An activity on the critical path: a red dot before its name.
-                if k == 1 && !summary && s.critical {
-                    painter.circle_filled(pos2(x + 8.0 + indent - 6.0, rect.center().y), 2.5, t.red);
                 }
                 if k == 0 && acts.get(i).is_some_and(|a| commented.contains(a.id.as_str())) {
                     let corner = pos2(x + w - 1.0, rect.top() + 1.0);
@@ -1211,14 +1203,14 @@ pub(crate) fn show(
                 }
             }
             let chart = painter.with_clip_rect(Rect::from_min_max(pos2(chart_left, rect.top()), rect.max));
-            // A hairline under the row, across the table and the chart, as ruled paper.
-            painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, t.gridline.gamma_multiply(0.8)));
+            // A hairline under the row in the table; the chart stays clear.
+            painter.hline(rect.left()..=(chart_left - 1.0), rect.bottom() - 0.5, Stroke::new(1.0, t.gridline.gamma_multiply(0.8)));
             let chosen = selected == Some(i) || marked.contains(&i) || banded.contains(&i);
             // The activity at the other end of a relationship pointed at in the calculation is
             // ringed as the chosen one is.
             let pointed = options.focus.is_some_and(|(_, o)| o == i);
             let backdrop = if chosen {
-                t.grid_bg.lerp_to_gamma(t.accent_soft, 0.75)
+                t.grid_bg.lerp_to_gamma(t.chosen, 0.75)
             } else if hovered {
                 t.grid_bg.lerp_to_gamma(t.hover, 0.3)
             } else if options.striped && n % 2 == 1 {
@@ -1226,7 +1218,7 @@ pub(crate) fn show(
             } else {
                 t.grid_bg
             };
-            let look = Look { summary, selected: chosen || pointed, float: options.late_bars, data_date, half: (row_h - 12.0) / 2.0, backdrop };
+            let look = Look { summary, selected: chosen || pointed, float: options.late_bars, data_date, half: (row_h - 16.0) / 2.0, backdrop };
             // The baseline's bar, thin, under the schedule's.
             if options.baseline_bars
                 && let Some(b) = b
@@ -1375,10 +1367,9 @@ struct Look {
     backdrop: egui::Color32,
 }
 
-/// An activity's bar: soft corners, its colour light inside and full at its edge (red on the
-/// critical path, blue with float, green for what is done), its float a light band to the late
-/// finish, its name beside it; a summary as a slim rounded bracket over its span, caps at its
-/// ends; a milestone as a diamond.
+/// An activity's bar: flat, with soft corners (red on the
+/// critical path, blue with float, green for what is done), its float a fine line to the late
+/// finish, its name beside it; a summary as a slim bracket over its span; a milestone as a diamond.
 #[allow(clippy::too_many_arguments)]
 fn bar(
     painter: &egui::Painter,
@@ -1403,25 +1394,19 @@ fn bar(
     };
     let ring = |rect: Rect, radius: f32| {
         if look.selected {
-            // A fine dashed outline around it, as a selection on a drawing.
-            let r = rect.expand(3.0);
-            let path = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-            painter.extend(egui::Shape::dashed_line(&path, Stroke::new(1.2, t.accent), 4.0, 3.0));
-            let _ = radius;
+            // A fine outline a little off it.
+            painter.rect_stroke(rect.expand(2.5), radius + 2.0, Stroke::new(1.0, t.accent), StrokeKind::Inside);
         }
     };
     if look.summary {
         let (l, r) = span(s.early_start, s.early_finish);
         let ink = t.text;
-        let body = Rect::from_min_max(pos2(l, mid - 5.0), pos2(r.max(l + 6.0), mid + 1.0));
-        painter.rect_filled(body, 3.0, ink.gamma_multiply(0.2));
-        for x in [l, r] {
-            let dx = if x == l { 1.0 } else { -1.0 };
-            painter.add(egui::Shape::convex_polygon(
-                vec![pos2(x, mid - 5.0), pos2(x + dx * 7.0, mid - 5.0), pos2(x, mid + 6.0)],
-                ink.gamma_multiply(0.55),
-                Stroke::NONE,
-            ));
+        // A slim line over its span, turned down a little at both ends.
+        let ink = ink.gamma_multiply(0.38);
+        let body = Rect::from_min_max(pos2(l, mid - 2.0), pos2(r.max(l + 6.0), mid + 1.0));
+        painter.rect_filled(body, 1.0, ink);
+        for x in [l, body.right() - 2.0] {
+            painter.rect_filled(Rect::from_min_size(pos2(x, mid + 1.0), vec2(2.0, 4.0)), 0.0, ink);
         }
         ring(body, 3.0);
         label(r);
@@ -1435,27 +1420,28 @@ fn bar(
     } else {
         t.blue
     };
-    let light = color.gamma_multiply(if t.dark { 0.45 } else { 0.5 });
+    // Flat, a little into the page.
+    let light = look.backdrop.lerp_to_gamma(color, if t.dark { 0.72 } else { 0.8 });
     if kind.is_milestone() || s.early_start > s.early_finish {
         // A start milestone at the morning of its day, a finish milestone at the evening.
         let x = if kind == ActivityKind::FinishMilestone { x_of(s.early_finish) + scale } else { x_of(s.early_start) };
         let r = look.half - 2.0;
         let diamond = vec![pos2(x, mid - r), pos2(x + r, mid), pos2(x, mid + r), pos2(x - r, mid)];
         painter.add(egui::Shape::convex_polygon(diamond.clone(), light, Stroke::NONE));
-        painter
-            .add(egui::Shape::closed_line(diamond, Stroke::new(if look.selected { 2.0 } else { 1.2 }, if look.selected { t.accent } else { color })));
+        if look.selected {
+            painter.add(egui::Shape::closed_line(diamond, Stroke::new(1.5, t.accent)));
+        }
         label(x + r);
         return;
     }
     let (l, r) = span(s.early_start, s.early_finish);
     let r = r.max(l + 3.0);
-    let radius = 4.0_f32.min((r - l) / 2.0);
+    let radius = 3.0_f32.min((r - l) / 2.0);
     // The float first, after the bar's end: a light band to the late finish, a tick there.
     if look.float && s.total_float > 0 {
         let (_, lr) = span(s.late_start, s.late_finish);
-        let band = Rect::from_min_max(pos2(r - 2.0, mid - 1.5), pos2(lr, mid + 1.5));
-        painter.rect_filled(band, 1.0, color.gamma_multiply(0.3));
-        painter.vline(lr, (mid - 5.0)..=(mid + 5.0), Stroke::new(1.0, color.gamma_multiply(0.6)));
+        let band = Rect::from_min_max(pos2(r - 2.0, mid - 1.0), pos2(lr, mid + 1.0));
+        painter.rect_filled(band, 1.0, color.gamma_multiply(0.35));
     }
     let body = Rect::from_min_max(pos2(l, mid - look.half), pos2(r, mid + look.half));
     painter.rect_filled(body, radius, light);
@@ -1469,7 +1455,6 @@ fn bar(
             painter.rect_filled(part, corners, t.green.gamma_multiply(0.85));
         }
     }
-    painter.rect_stroke(body, radius, Stroke::new(1.2, color), StrokeKind::Inside);
     ring(body, radius);
     let end = if look.float && s.total_float > 0 { span(s.late_start, s.late_finish).1 } else { r };
     label(end);

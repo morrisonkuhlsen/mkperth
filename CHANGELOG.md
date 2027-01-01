@@ -10,6 +10,32 @@ Read it before re-scheduling a plan with a new version.
 
 ## [Unreleased]
 
+- A new window, laid out as a code editor: one slim title bar with the menus in it; the open views
+  as tabs on top, over a bar with the way down to the selected activity and a few single-colour
+  tools; docks at the left, the right and the bottom, each resized at its edge; and a status bar
+  whose icons open and shut them, in place of the two rails. New neutral palettes, light and dark.
+- The schedule as text (Ctrl+E, or View → Code): a small Markdown in the activity table's place,
+  beside the chart. `## W1 Design` is a summary, `- A20 Design | 15d | after A10 SS+5` an activity.
+  The chart follows as it is typed, each line's dates are dimmed at its end, what is wrong is said
+  on its line, and the IDs of predecessors are offered. Bars dragged and undos are written back
+  into the text. What the text doesn't say (resources, costs, calendars, progress, notes) stays.
+  The engine's command is `project.script`.
+- Signs the interface's font lacks (the arrows of a loop's message) are drawn from the code font.
+- A quieter look: the Outline is names alone; bars are flat and slimmer in softer colours, without
+  outlines; relationship lines, bands and the week's lines are fainter; the code has one accent and
+  one tone for figures; panes' headers are a word. The red dots before critical activities are gone
+  (the chart shows them). The toolbar holds only the tools that can be used on what is chosen, and
+  is hidden from View or with Ctrl+F1. The project's name is said once, in the title bar.
+- The Outline, docked at the left (Ctrl+B): the WBS as a tree that folds; a click selects an
+  activity and brings it into view.
+- The command palette (Ctrl+Shift+P): every action of the window, found by typing parts of its
+  name. Ctrl+J folds the calculation.
+- The activity table starts with the ID, name, duration, early dates and total float; the late
+  dates and the free float are switched on in Filters. Its titles are words alone, and rows are 28
+  points high (24 compact).
+- The interface's font and its size are chosen in View → Font, no longer in the toolbar; the zoom
+  in the status bar is its figure alone, with the usual zooms under it.
+- File opens on plain rows in one column, without the artwork.
 - A P6 XML or XER file opens when a WBS element's code is also an activity's ID, as P6 allows
   (#57): the element's summary takes the code with a `*` added, a warning says so, and the code
   is written back as it was. Before, the whole file was refused. Codes repeated under different

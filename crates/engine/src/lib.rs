@@ -16,6 +16,7 @@ mod notes;
 mod report;
 mod resources;
 mod sample;
+pub mod script;
 mod write;
 
 use std::path::{Path, PathBuf};
@@ -82,6 +83,9 @@ pub enum EngineError {
     AssignmentExists(String, String),
     #[error("{}", tr!("err-no-assignment", activity = .0.as_str(), resource = .1.as_str()))]
     UnknownAssignment(String, String),
+    /// The line (from 1) of the project's text, and what is wrong there.
+    #[error("{}", tr!("err-script", line = *.0, detail = .1.as_str()))]
+    Script(usize, String),
     /// A command that failed in a way no error foresaw; the project was put back as it was.
     #[error("{}", tr!("err-internal", command = .0.as_str()))]
     Internal(String),
@@ -98,7 +102,7 @@ pub enum EngineError {
 }
 
 /// The commands, by id: what `run` takes.
-pub const COMMANDS: [&str; 74] = [
+pub const COMMANDS: [&str; 75] = [
     "project.new",
     "project.open",
     "project.open-text",
@@ -106,6 +110,7 @@ pub const COMMANDS: [&str; 74] = [
     "project.export",
     "project.sample",
     "project.schedule",
+    "project.script",
     "activity.export-tex",
     "network.export-svg",
     "activity.add",
@@ -189,6 +194,9 @@ pub struct Session {
     /// Each change's label and the project before it, oldest first.
     undo: Vec<(String, Project)>,
     redo: Vec<(String, Project)>,
+    /// While the project's text is being edited: the project as it was when that began, and the
+    /// activities renamed since (new, old).
+    script: Option<(Project, script::Renames)>,
     /// The other projects its external relationships name, as written there, read from their
     /// files to be scheduled with it.
     others: Vec<(String, Project)>,
@@ -209,6 +217,7 @@ impl Default for Session {
             modified: false,
             undo: Vec::new(),
             redo: Vec::new(),
+            script: None,
             others: Vec::new(),
             format: None,
         }
@@ -369,6 +378,10 @@ impl Session {
 
     fn run_command(&mut self, id: &str, params: &Value) -> Result<(), EngineError> {
         let param = |name: &str| params.get(name).and_then(Value::as_str).ok_or_else(|| EngineError::Param(id.to_string(), name.to_string()));
+        // Another change ends the text's editing: the next one begins from what this leaves.
+        if !matches!(id, "project.script" | "edit.undo" | "edit.redo" | "project.save" | "project.export" | "project.schedule") {
+            self.script = None;
+        }
         if let Some(result) = self
             .run_edit(id, params)
             .or_else(|| self.note_command(id, params))
@@ -434,11 +447,14 @@ impl Session {
                     modified: false,
                     undo: Vec::new(),
                     redo: Vec::new(),
+                    script: None,
                     others: Vec::new(),
                     format: None,
                 };
                 Ok(())
             }
+            // The project's text (see `script`), laid over it.
+            "project.script" => self.run_script(params),
             "project.schedule" => {
                 // The other projects as their files are now.
                 self.load_others();
