@@ -20,6 +20,8 @@ Read it before re-scheduling a plan with a new version.
   on its line, and the IDs of predecessors are offered. Bars dragged and undos are written back
   into the text. What the text doesn't say (resources, costs, calendars, progress, notes) stays.
   The engine's command is `project.script`.
+- Text boxes are square and have no frame: a quiet fill on a fine line, which takes the accent's colour
+  while typing. The data date sits level with its label in the toolbar.
 - Signs the interface's font lacks (the arrows of a loop's message) are drawn from the code font.
 - A quieter look: the Outline is names alone; bars are flat and slimmer in softer colours, without
   outlines; relationship lines, bands and the week's lines are fainter; the code has one accent and

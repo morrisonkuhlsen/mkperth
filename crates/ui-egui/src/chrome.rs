@@ -539,28 +539,6 @@ fn font_sizes(ui: &mut egui::Ui, state: &State) -> Option<crate::fonts::FontChoi
     chosen
 }
 
-/// A text field in the toolbar: the input's colour in a hairline frame with soft corners.
-fn field_frame<R>(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(t.input_bg)
-        .stroke(egui::Stroke::new(1.0, t.header_line))
-        .corner_radius(ROUND)
-        .inner_margin(egui::Margin::symmetric(4, 1))
-        .show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = 20.0;
-            let visuals = &mut ui.visuals_mut().widgets;
-            for w in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active] {
-                w.bg_stroke = egui::Stroke::NONE;
-                w.bg_fill = egui::Color32::TRANSPARENT;
-                w.weak_bg_fill = egui::Color32::TRANSPARENT;
-            }
-            ui.visuals_mut().extreme_bg_color = egui::Color32::TRANSPARENT;
-            ui.spacing_mut().button_padding = egui::vec2(0.0, 0.0);
-            add(ui)
-        })
-        .inner
-}
-
 /// Light, dark or the system's.
 fn themes(ui: &mut egui::Ui) -> Option<egui::ThemePreference> {
     let current = ui.ctx().options(|o| o.theme_preference);
@@ -744,10 +722,9 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &State) -> Option<Action> {
         gap(ui);
         let label = ui.label(egui::RichText::new(tr!("option-data-date")).size(12.0).color(t.text_dim));
         ui.add_space(6.0);
-        let date = ui.allocate_ui_with_layout(egui::vec2(86.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            field_frame(ui, &t, |ui| crate::date_field(ui, egui::Id::unique("data-date"), label.id, state.data_date, 78.0))
-        });
-        if let Some(d) = date.inner {
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
+        let date = crate::date_field(ui, egui::Id::unique("data-date"), label.id, state.data_date, 90.0);
+        if let Some(d) = date {
             action = Some(Action::Options(serde_json::json!({ "data_date": d.map(|d| d.to_string()) })));
         }
     });

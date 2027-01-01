@@ -5,10 +5,12 @@
 //! trace of blue, MK Perth's own; colour is left to the schedule and to what is switched on,
 //! which is in Morrison Kühlsen's blue until MK Perth's brand is chosen (#18).
 
+use egui::theme::{DefaultStyle, StyleProvider};
+use egui::widget_style::{StyleArgs, TextEditStyle, WidgetState};
 use egui::{Color32, Stroke, Visuals};
 
-/// The corners of menus, fields, buttons and dialogs: soft, as Pearl's. What runs to an edge of
-/// the window (rails, bars, panes) stays square.
+/// The corners of menus, buttons and dialogs: soft, as Pearl's. What runs to an edge of the
+/// window (rails, bars, panes) stays square, and so do the text boxes ([`TextBoxes`]).
 pub const RADIUS: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +169,7 @@ pub fn apply(ctx: &egui::Context) {
         v.slider_trailing_fill = true;
         ctx.set_visuals_of(theme, v);
     }
+    ctx.replace_widget_theme::<TextEditStyle>(TextBoxes);
     ctx.options_mut(|o| {
         o.fallback_theme = egui::Theme::Light;
         o.theme_preference = egui::ThemePreference::System;
@@ -186,6 +189,38 @@ pub fn apply(ctx: &egui::Context) {
         s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(18.0));
         s.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.5));
     });
+}
+
+/// The text boxes' look, everywhere: a square, quiet fill on a hairline, with no frame round it.
+/// The line darkens under the pointer and is the accent's, twice as thick, while typing.
+struct TextBoxes;
+
+impl StyleProvider<TextEditStyle> for TextBoxes {
+    fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle = DefaultStyle.style(args);
+        let visuals = &args.style.visuals;
+        let (thick, color) = match args.state {
+            WidgetState::Active => (2, visuals.selection.stroke.color),
+            WidgetState::Hovered => (1, visuals.text_color()),
+            WidgetState::Inactive | WidgetState::Noninteractive => (1, visuals.weak_text_color().gamma_multiply(0.6)),
+        };
+        // The line's room comes out of the padding: boxes on rows that touch stay apart, and no
+        // row grows.
+        let (above, below) = (1, 2);
+        let mut inner = egui::Margin::from(args.style.spacing.button_padding);
+        inner.top = (inner.top - above).max(0);
+        inner.bottom = (inner.bottom - below).max(0);
+        // A frame's stroke goes all the way round: the line is a hard shadow under the fill, which
+        // takes no room, so nothing moves when it thickens.
+        let line = egui::epaint::Shadow { offset: [0, thick], blur: 0, spread: 0, color };
+        let fill = style.atom_layout.frame.fill;
+        style.atom_layout.frame = egui::Frame::new()
+            .fill(fill)
+            .inner_margin(inner)
+            .outer_margin(egui::Margin { left: 0, right: 0, top: above, bottom: below })
+            .shadow(line);
+        style
+    }
 }
 
 /// A panel with a hairline border and soft corners: a card inside a pane.
