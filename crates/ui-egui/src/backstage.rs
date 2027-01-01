@@ -285,13 +285,13 @@ fn section(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
 }
 
-/// A row to start something: an icon, a title and a line about it under it.
+/// A row to start something: a quiet icon tile, a title and a line about it under it.
 fn card(ui: &mut Ui, icon: Icon, title: &str, text: &str) -> bool {
     let t = Tokens::get(ui.ctx());
     let enabled = ui.is_enabled();
     let width = ui.available_width();
-    let galley = ui.painter().layout(text.to_string(), FontId::proportional(12.0), t.text_dim, width - 52.0);
-    let size = vec2(width, galley.size().y + 34.0);
+    let galley = ui.painter().layout(text.to_string(), FontId::proportional(12.0), t.text_dim, width - 64.0);
+    let size = vec2(width, (galley.size().y + 34.0).max(52.0));
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, title));
     let hot = response.hovered() && enabled;
@@ -302,10 +302,13 @@ fn card(ui: &mut Ui, icon: Icon, title: &str, text: &str) -> bool {
     if hot {
         p.rect_filled(rect, theme::RADIUS, t.hover);
     }
-    let mark = Rect::from_center_size(pos2(rect.left() + 19.0, rect.top() + 17.0), vec2(16.0, 16.0));
-    icons::paint_mono(&p, mark, icon, if hot { t.text } else { t.text_dim });
-    p.text(pos2(rect.left() + 40.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), t.text);
-    p.galley(pos2(rect.left() + 40.0, rect.top() + 27.0), galley, t.text_dim);
+    let tile = Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(32.0, 32.0));
+    p.rect_filled(tile, theme::RADIUS, if hot { t.ribbon } else { t.paper });
+    p.rect_stroke(tile, theme::RADIUS, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    let mark = Rect::from_center_size(tile.center(), vec2(15.0, 15.0));
+    icons::paint_mono(&p, mark, icon, if hot { t.accent } else { t.text_dim });
+    p.text(pos2(rect.left() + 52.0, rect.top() + 18.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), t.text);
+    p.galley(pos2(rect.left() + 52.0, rect.top() + 28.0), galley, t.text_dim);
     response.clicked() && enabled
 }
 

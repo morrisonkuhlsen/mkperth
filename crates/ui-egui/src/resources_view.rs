@@ -175,11 +175,12 @@ fn histogram(ui: &mut egui::Ui, t: &Tokens, project: &Project, schedule: &Schedu
         return;
     }
     let top = weeks.values().map(|(u, c)| (*u).max(c.unwrap_or(0))).max().unwrap_or(UNIT).max(UNIT) as f32 * 1.1;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 150.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 124.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     let gutter = 44.0;
-    let plot = egui::Rect::from_min_max(egui::pos2(rect.left() + gutter, rect.top() + 6.0), egui::pos2(rect.right() - 6.0, rect.bottom() - 20.0));
+    let plot = egui::Rect::from_min_max(egui::pos2(rect.left() + gutter, rect.top() + 8.0), egui::pos2(rect.right() - 6.0, rect.bottom() - 20.0));
     painter.hline(plot.x_range(), plot.bottom(), egui::Stroke::new(1.0, t.border));
+    painter.hline(plot.x_range(), plot.center().y, egui::Stroke::new(1.0, t.border.gamma_multiply(0.35)));
     painter.text(
         egui::pos2(plot.left() - 6.0, plot.top()),
         egui::Align2::RIGHT_TOP,
@@ -195,9 +196,12 @@ fn histogram(ui: &mut egui::Ui, t: &Tokens, project: &Project, schedule: &Schedu
     let mut last_month = 0;
     for (k, (week, (u, c))) in weeks.iter().enumerate() {
         let x = plot.left() + slot * k as f32;
-        let bar = egui::Rect::from_min_max(egui::pos2(x + slot * 0.15, y_of(*u)), egui::pos2(x + slot * 0.85, plot.bottom()));
+        let bar = egui::Rect::from_min_max(egui::pos2(x + slot * 0.16, y_of(*u)), egui::pos2(x + slot * 0.84, plot.bottom()));
         let over = c.is_some_and(|c| *u > c);
-        painter.rect_filled(bar, 0.0, if over { t.red } else { crate::splash::BRAND });
+        let fill = if over { t.red } else { t.blue };
+        if bar.height() > 0.5 {
+            painter.rect_filled(bar, egui::CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, fill.gamma_multiply(if t.dark { 0.85 } else { 0.78 }));
+        }
         if let Some(c) = c {
             painter.add(egui::Shape::dashed_line(
                 &[egui::pos2(x + 1.0, y_of(*c)), egui::pos2(x + slot - 1.0, y_of(*c))],
@@ -261,7 +265,9 @@ impl PerthApp {
         let mut open_levelling = false;
         // The table of resources, as the activities' is drawn: a header band, a row each, the
         // columns at fixed widths; then the forms to add a resource and a role, lined up.
-        let top = (height * 0.4).max(200.0);
+        // Sized to the rows present (capped at 40% of the view) so the histogram below keeps room.
+        let rows_h = (p.resources.len().max(2) as f32 * ROW + ROW + 8.0).min((height * 0.4 - 110.0).max(ROW * 3.0));
+        let top = (rows_h + 120.0).min(height * 0.42);
         theme::sheet(&t).show(ui, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), top));
             if theme::pane_header(ui, &tr!("resources-view"), &tr!("resources-view-tip"), |ui| {
@@ -269,94 +275,88 @@ impl PerthApp {
             }) {
                 open_levelling = true;
             }
-            ui.add_space(6.0);
             let width = ui.available_width();
-            let table = egui::Frame::new().fill(t.grid_bg).stroke(egui::Stroke::new(1.0, t.border));
+            let table = egui::Frame::new().fill(t.grid_bg).stroke(egui::Stroke::new(1.0, t.border)).corner_radius(theme::RADIUS);
             table.show(ui, |ui| {
                 ui.set_width(width - 2.0);
-                egui::ScrollArea::both().id_salt("resources-table").max_height((top - 150.0).max(ROW * 3.0)).auto_shrink([false, true]).show(
-                    ui,
-                    |ui| {
-                        let full = COLUMNS.iter().map(|(_, w)| w).sum::<f32>() + DELETE;
-                        let row_width = full.max(ui.available_width());
-                        let (header, _) = ui.allocate_exact_size(egui::vec2(row_width, ROW + 4.0), egui::Sense::hover());
+                egui::ScrollArea::both().id_salt("resources-table").max_height(rows_h).auto_shrink([false, true]).show(ui, |ui| {
+                    let full = COLUMNS.iter().map(|(_, w)| w).sum::<f32>() + DELETE;
+                    let row_width = full.max(ui.available_width());
+                    let (header, _) = ui.allocate_exact_size(egui::vec2(row_width, ROW + 4.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(header, 0.0, t.header_bg);
+                    painter.hline(header.x_range(), header.bottom(), egui::Stroke::new(1.0, t.header_line));
+                    let mut x = header.left();
+                    for (col_idx, (head, w)) in COLUMNS.iter().enumerate() {
+                        let cell = egui::Rect::from_min_size(egui::pos2(x, header.top()), egui::vec2(*w, header.height()));
+                        let right_aligned = matches!(col_idx, 4 | 7);
+                        let (at, align) = if right_aligned {
+                            (egui::pos2(x + *w - 8.0, header.center().y), egui::Align2::RIGHT_CENTER)
+                        } else {
+                            (egui::pos2(x + 8.0, header.center().y), egui::Align2::LEFT_CENTER)
+                        };
+                        painter.with_clip_rect(cell.shrink(2.0)).text(at, align, tr!(head), egui::FontId::proportional(12.0), t.header_text);
+                        x += *w;
+                    }
+                    for (k, r) in p.resources.iter().enumerate() {
+                        let (rect, response) = ui.allocate_exact_size(egui::vec2(row_width, ROW), egui::Sense::click());
+                        let on = selected == Some(k);
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &r.id));
                         let painter = ui.painter();
-                        painter.rect_filled(header, 0.0, t.header_bg);
-                        painter.hline(header.x_range(), header.bottom(), egui::Stroke::new(1.0, t.header_line));
-                        let mut x = header.left();
-                        for (head, w) in COLUMNS {
-                            let cell = egui::Rect::from_min_size(egui::pos2(x, header.top()), egui::vec2(w, header.height()));
-                            painter.with_clip_rect(cell.shrink(2.0)).text(
-                                egui::pos2(x + 8.0, header.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                tr!(head),
-                                egui::FontId::proportional(12.0),
-                                t.header_text,
-                            );
-                            x += w;
-                            painter.vline(x, header.y_range(), egui::Stroke::new(1.0, t.gridline));
+                        let fill = if on {
+                            t.chosen
+                        } else if response.hovered() {
+                            t.grid_bg.lerp_to_gamma(t.hover, 0.5)
+                        } else {
+                            t.grid_bg
+                        };
+                        painter.rect_filled(rect, 0.0, fill);
+                        if on {
+                            painter.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, t.accent);
                         }
-                        for (k, r) in p.resources.iter().enumerate() {
-                            let (rect, response) = ui.allocate_exact_size(egui::vec2(row_width, ROW), egui::Sense::click());
-                            let on = selected == Some(k);
-                            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &r.id));
-                            let painter = ui.painter();
-                            let fill = if on {
-                                t.accent_soft
-                            } else if response.hovered() {
-                                t.hover
-                            } else if k % 2 == 1 {
-                                t.grid_bg.lerp_to_gamma(t.header_bg, 0.6)
+                        painter.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, t.gridline.gamma_multiply(0.8)));
+                        let assigned: i64 = p.assignments.iter().filter(|a| a.resource.as_deref() == Some(r.id.as_str())).map(|a| a.planned).sum();
+                        let cells = [
+                            r.id.clone(),
+                            r.name.clone(),
+                            kind_name(r.kind),
+                            if r.kind == ResourceKind::Material { r.unit.clone() } else { tr!("resource-hours") },
+                            units_text(r.max_units),
+                            r.calendar.clone().unwrap_or_else(|| p.calendar.name.clone()),
+                            r.roles.join(", "),
+                            units_text(assigned),
+                        ];
+                        let mut x = rect.left();
+                        for (col_idx, ((_, w), text)) in COLUMNS.iter().zip(cells).enumerate() {
+                            let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, ROW));
+                            let right_aligned = matches!(col_idx, 4 | 7);
+                            let (at, align) = if right_aligned {
+                                (egui::pos2(x + *w - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER)
                             } else {
-                                t.grid_bg
+                                (egui::pos2(x + 8.0, rect.center().y), egui::Align2::LEFT_CENTER)
                             };
-                            painter.rect_filled(rect, 0.0, fill);
-                            painter.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, t.gridline));
-                            let assigned: i64 =
-                                p.assignments.iter().filter(|a| a.resource.as_deref() == Some(r.id.as_str())).map(|a| a.planned).sum();
-                            let cells = [
-                                r.id.clone(),
-                                r.name.clone(),
-                                kind_name(r.kind),
-                                if r.kind == ResourceKind::Material { r.unit.clone() } else { tr!("resource-hours") },
-                                units_text(r.max_units),
-                                r.calendar.clone().unwrap_or_else(|| p.calendar.name.clone()),
-                                r.roles.join(", "),
-                                units_text(assigned),
-                            ];
-                            let mut x = rect.left();
-                            for ((_, w), text) in COLUMNS.iter().zip(cells) {
-                                let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, ROW));
-                                painter.with_clip_rect(cell.shrink(2.0)).text(
-                                    egui::pos2(x + 8.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    text,
-                                    egui::FontId::proportional(13.0),
-                                    t.text,
-                                );
-                                x += w;
-                            }
-                            if response.clicked() {
-                                self.resource_selected = Some(k);
-                            }
-                            // The row's delete button, in its own column at the end.
-                            let bin = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(DELETE, ROW));
-                            let mut cell =
-                                ui.new_child(egui::UiBuilder::new().max_rect(bin).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                            if icon_button(&mut cell, Icon::Close, &tr!("resource-delete", id = r.id.as_str())) {
-                                pending.push(("resource.delete", json!({"id": r.id})));
-                            }
+                            painter.with_clip_rect(cell.shrink(2.0)).text(at, align, text, egui::FontId::proportional(12.5), t.cell_text);
+                            x += *w;
                         }
-                        if p.resources.is_empty() {
-                            ui.add_space(14.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(8.0);
-                                ui.label(egui::RichText::new(tr!("resources-none")).size(12.5).color(t.text_dim));
-                            });
-                            ui.add_space(14.0);
+                        if response.clicked() {
+                            self.resource_selected = Some(k);
                         }
-                    },
-                );
+                        // The row's delete button, in its own column at the end.
+                        let bin = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(DELETE, ROW));
+                        let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(bin).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                        if icon_button(&mut cell, Icon::Close, &tr!("resource-delete", id = r.id.as_str())) {
+                            pending.push(("resource.delete", json!({"id": r.id})));
+                        }
+                    }
+                    if p.resources.is_empty() {
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(tr!("resources-none")).size(12.5).color(t.text_dim));
+                        });
+                        ui.add_space(14.0);
+                    }
+                });
             });
             ui.add_space(10.0);
             // The forms in a grid: their labels in one column, their fields lined up after.
@@ -401,6 +401,7 @@ impl PerthApp {
         // The selected resource: its details beside its assignments.
         theme::sheet(&t).show(ui, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), ui.available_height()));
+            ui.add_space(8.0);
             // Details, assignments and the histogram scroll when the window is short.
             egui::ScrollArea::vertical().id_salt("resource-detail").auto_shrink(false).show(ui, |ui| {
                 let Some(r) = selected.and_then(|k| p.resources.get(k)) else {

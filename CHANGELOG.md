@@ -10,6 +10,17 @@ Read it before re-scheduling a plan with a new version.
 
 ## [Unreleased]
 
+- Visual design review and polish across the window: aligned pane headers (`34` pt with a hairline
+  across the Outline, view tabs and right docks); active view tab highlighted with an accent top
+  bar and icon; context-aware toolbar per view with subtle group dividers and wider date inputs;
+  fixed Gantt ruler month labels colliding with dividers in narrow charts, added summary end-caps,
+  clearer float bands, graceful label truncation and sortable column hover states; crisp control
+  borders in dark mode and frameless menu rows with outlined checkboxes/radios; polished Command
+  Palette (scrim, search icon, keycap shortcuts), Backstage icon tiles, Calculation driving pill,
+  Details tab divider and status pills; fixed Calendars weekday buttons clipping on narrow panes,
+  Network floating controls moved to bottom-right with rounded nodes/elbows, S-curve BAC/label
+  collision resolved, Budget spending-plan fields un-squished, and Resources view table and weekly
+  histogram aligned with the rest of the app.
 - A new window, laid out as a code editor: one slim title bar with the menus in it; the open views
   as tabs on top, over a bar with the way down to the selected activity and a few single-colour
   tools; docks at the left, the right and the bottom, each resized at its edge; and a status bar

@@ -104,14 +104,14 @@ impl Tokens {
             gridline: rgb(0x2D3038),
             header_bg: rgb(0x272A31),
             header_text: rgb(0xA3A9B5),
-            header_line: rgb(0x3A3E47),
+            header_line: rgb(0x454A55),
             cell_text: rgb(0xD3D6DD),
             input_bg: rgb(0x1E2126),
             paper: rgb(0x272A31),
-            blue: rgb(0x7FA6DB),
+            blue: rgb(0x7DA8E3),
             green: rgb(0x5CC58E),
             orange: rgb(0xF2A055),
-            red: rgb(0xD9777F),
+            red: rgb(0xE0747D),
             figure: rgb(0xD3B48C),
             danger: rgb(0xFF9585),
             warn: rgb(0xF0C060),
@@ -140,17 +140,20 @@ pub fn apply(ctx: &egui::Context) {
         v.hyperlink_color = t.accent;
         v.warn_fg_color = t.warn;
         v.error_fg_color = t.danger;
+        let control_border = if t.dark { rgb(0x4E5462) } else { rgb(0xC9CDD5) };
+        let button_bg = if t.dark { rgb(0x31353E) } else { rgb(0xFFFFFF) };
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border);
         v.widgets.inactive.fg_stroke = Stroke::new(1.0, t.text);
-        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        v.widgets.inactive.bg_fill = t.hover;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.border);
+        v.widgets.inactive.weak_bg_fill = button_bg;
+        v.widgets.inactive.bg_fill = button_bg;
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, control_border);
         v.widgets.hovered.weak_bg_fill = t.hover;
         v.widgets.hovered.bg_fill = t.hover;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, t.header_line);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, if t.dark { rgb(0x636B7C) } else { rgb(0xB4B9C4) });
         v.widgets.active.weak_bg_fill = t.pressed;
         v.widgets.active.bg_fill = t.pressed;
+        v.widgets.active.bg_stroke = Stroke::new(1.0, t.accent);
         for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
             w.corner_radius = egui::CornerRadius::same(RADIUS);
         }
@@ -231,7 +234,7 @@ pub fn card(t: &Tokens) -> egui::Frame {
 /// A sheet flush with what is round it, edged by the hairlines its neighbours draw: the panes
 /// and the calculation.
 pub fn sheet(t: &Tokens) -> egui::Frame {
-    egui::Frame::new().fill(t.paper).inner_margin(egui::Margin { left: 14, right: 14, top: 4, bottom: 8 })
+    egui::Frame::new().fill(t.paper).inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 })
 }
 
 /// Text and icons on the accent colour: white on the light theme's deep blue, near-black on the
@@ -246,25 +249,28 @@ pub const BAR: f32 = 34.0;
 /// Height of a pane's header row.
 pub const HEADER_HEIGHT: f32 = 26.0;
 
-/// A pane's header, the same in every pane: an icon and the title on the left, `actions` laid
-/// out from the right, and a hairline under the row.
+/// A pane's header, the same in every pane: the title on the left, `actions` laid out from the
+/// right, and a hairline under the row aligned with the tabs and the Outline's header (`BAR`).
 pub fn pane_header<R>(ui: &mut egui::Ui, title: &str, tip: &str, actions: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let t = Tokens::get(ui.ctx());
-    let inner = ui
-        .horizontal(|ui| {
-            ui.set_min_height(HEADER_HEIGHT);
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let label = ui.label(egui::RichText::new(title).size(12.0).color(t.text_dim));
-            if !tip.is_empty() {
-                label.on_hover_text(tip);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                actions(ui)
-            })
-            .inner
+    let allocated = ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), BAR), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_size(egui::vec2(ui.available_width(), BAR));
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let label = ui.label(egui::RichText::new(title).size(12.0).color(t.text_dim));
+        if !tip.is_empty() {
+            label.on_hover_text(tip);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            actions(ui)
         })
-        .inner;
+        .inner
+    });
+    let row_rect = allocated.response.rect;
+    let inner = allocated.inner;
+    // Flush edge-to-edge across the sheet's left/right inner margin (14px each side).
+    let y = row_rect.bottom() - 0.5;
+    ui.painter().hline((row_rect.left() - 14.0)..=(row_rect.right() + 14.0), y, Stroke::new(1.0, t.border));
     ui.add_space(6.0);
     inner
 }

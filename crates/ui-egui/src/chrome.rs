@@ -179,9 +179,11 @@ pub(crate) fn tool_response(ui: &mut egui::Ui, icon: Icon, name: &str, tip: &str
 /// The zooms offered, in percent.
 pub(crate) const ZOOMS: [u32; 9] = [50, 75, 90, 100, 110, 125, 150, 175, 200];
 
-/// The space that parts the toolbar's groups.
+/// The space and subtle hairline that parts the toolbar's groups.
 fn gap(ui: &mut egui::Ui) {
-    ui.add_space(12.0);
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 14.0), egui::Sense::hover());
+    ui.painter().vline(rect.center().x.round() + 0.5, rect.y_range(), egui::Stroke::new(1.0, t.border.gamma_multiply(0.85)));
 }
 
 /// Hover tints without an edge, rounded: the look of the header's and the toolbar's controls.
@@ -309,6 +311,11 @@ fn menu(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
     let t = Tokens::get(ui.ctx());
     let response = top_label(ui, name, t.text_dim, false);
     egui::Popup::menu(&response).show(|ui| {
+        // Restore crisp borders for checkboxes and radio circles inside popups while keeping
+        // menu action rows frameless until hovered.
+        let base = ui.ctx().style_of(ui.ctx().theme());
+        ui.visuals_mut().widgets = base.visuals.widgets.clone();
+        ui.visuals_mut().button_frame = false;
         ui.set_min_width(230.0);
         add(ui);
     });
@@ -680,7 +687,7 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     let inner = band.shrink2(egui::vec2(8.0, 0.0));
     // The tools' width as they were last drawn: they keep to the right edge.
     let key = egui::Id::unique("toolbar-width");
-    let wide = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(600.0);
+    let wide = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(720.0);
     let start = (inner.right() - wide).max(inner.left());
     path(ui, &t, egui::Rect::from_min_max(inner.min, egui::pos2(start - 16.0, inner.bottom())), state.path);
     let place = egui::Rect::from_min_max(egui::pos2(start, inner.top()), inner.max);
@@ -696,34 +703,51 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &State) -> Option<Action> {
                 action = Some(then);
             }
         };
-        let tip = format!("{} ({})", tr!("code-view-tip"), ui.ctx().format_shortcut(&CODE));
-        go(ui, Icon::Code, &tr!("code-view"), &tip, true, state.code, Action::Code);
-        gap(ui);
-        go(ui, Icon::InsertCase, &tr!("add-activity"), &tr!("add-activity-tip"), true, false, Action::AddActivity);
-        go(ui, Icon::Delete, &tr!("delete-activity"), &tr!("delete-activity-tip"), state.selected, false, Action::DeleteActivity);
-        go(ui, Icon::Link, &tr!("link-activities"), &tr!("link-activities-tip"), state.chosen >= 2, false, Action::Link);
-        go(ui, Icon::Unlink, &tr!("unlink-activities"), &tr!("unlink-activities-tip"), state.chosen >= 2, false, Action::Unlink);
-        go(ui, Icon::Outdent, &tr!("outdent"), &tr!("outdent-tip"), state.nested, false, Action::Outdent);
-        go(ui, Icon::Indent, &tr!("indent"), &tr!("indent-tip"), state.selected, false, Action::Indent);
-        let tip = format!("{} ({})", tr!("comment-tool-tip"), ui.ctx().format_shortcut(&COMMENT));
-        go(ui, Icon::Comment, &tr!("comment-tool"), &tip, state.selected, false, Action::Comment);
-        gap(ui);
-        go(ui, Icon::Critical, &tr!("critical-only"), &tr!("critical-only-tip"), true, state.critical_only, Action::CriticalOnly);
-        go(ui, Icon::Gantt, &tr!("late-bars"), &tr!("late-bars-tip"), true, state.late_bars, Action::LateBars);
-        go(ui, Icon::Network, &tr!("links"), &tr!("links-tip"), true, state.links, Action::Links);
-        gap(ui);
-        go(ui, Icon::Minus, &tr!("time-narrower"), &tr!("time-narrower-tip"), true, false, Action::TimeScale(-1));
-        go(ui, Icon::Fit, &tr!("time-fit"), &tr!("time-fit-tip"), true, state.fitted, Action::TimeScale(0));
-        go(ui, Icon::Plus, &tr!("time-wider"), &tr!("time-wider-tip"), true, false, Action::TimeScale(1));
-        go(ui, Icon::Today, &tr!("go-today"), &tr!("go-today-tip"), state.today, false, Action::Today);
-        go(ui, Icon::Locate, &tr!("go-selected"), &tr!("go-selected-tip"), state.selected, false, Action::Locate);
-        gap(ui);
-        go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
-        gap(ui);
+        match state.view {
+            View::Activities => {
+                let tip = format!("{} ({})", tr!("code-view-tip"), ui.ctx().format_shortcut(&CODE));
+                go(ui, Icon::Code, &tr!("code-view"), &tip, true, state.code, Action::Code);
+                gap(ui);
+                go(ui, Icon::InsertCase, &tr!("add-activity"), &tr!("add-activity-tip"), true, false, Action::AddActivity);
+                go(ui, Icon::Delete, &tr!("delete-activity"), &tr!("delete-activity-tip"), state.selected, false, Action::DeleteActivity);
+                go(ui, Icon::Link, &tr!("link-activities"), &tr!("link-activities-tip"), state.chosen >= 2, false, Action::Link);
+                go(ui, Icon::Unlink, &tr!("unlink-activities"), &tr!("unlink-activities-tip"), state.chosen >= 2, false, Action::Unlink);
+                go(ui, Icon::Outdent, &tr!("outdent"), &tr!("outdent-tip"), state.nested, false, Action::Outdent);
+                go(ui, Icon::Indent, &tr!("indent"), &tr!("indent-tip"), state.selected, false, Action::Indent);
+                let tip = format!("{} ({})", tr!("comment-tool-tip"), ui.ctx().format_shortcut(&COMMENT));
+                go(ui, Icon::Comment, &tr!("comment-tool"), &tip, state.selected, false, Action::Comment);
+                gap(ui);
+                go(ui, Icon::Critical, &tr!("critical-only"), &tr!("critical-only-tip"), true, state.critical_only, Action::CriticalOnly);
+                go(ui, Icon::Gantt, &tr!("late-bars"), &tr!("late-bars-tip"), true, state.late_bars, Action::LateBars);
+                go(ui, Icon::Network, &tr!("links"), &tr!("links-tip"), true, state.links, Action::Links);
+                gap(ui);
+                go(ui, Icon::Minus, &tr!("time-narrower"), &tr!("time-narrower-tip"), true, false, Action::TimeScale(-1));
+                go(ui, Icon::Fit, &tr!("time-fit"), &tr!("time-fit-tip"), true, state.fitted, Action::TimeScale(0));
+                go(ui, Icon::Plus, &tr!("time-wider"), &tr!("time-wider-tip"), true, false, Action::TimeScale(1));
+                go(ui, Icon::Today, &tr!("go-today"), &tr!("go-today-tip"), state.today, false, Action::Today);
+                go(ui, Icon::Locate, &tr!("go-selected"), &tr!("go-selected-tip"), state.selected, false, Action::Locate);
+                gap(ui);
+                go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
+                gap(ui);
+            }
+            View::Network => {
+                go(ui, Icon::InsertCase, &tr!("add-activity"), &tr!("add-activity-tip"), true, false, Action::AddActivity);
+                go(ui, Icon::Delete, &tr!("delete-activity"), &tr!("delete-activity-tip"), state.selected, false, Action::DeleteActivity);
+                let tip = format!("{} ({})", tr!("comment-tool-tip"), ui.ctx().format_shortcut(&COMMENT));
+                go(ui, Icon::Comment, &tr!("comment-tool"), &tip, state.selected, false, Action::Comment);
+                gap(ui);
+                go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
+                gap(ui);
+            }
+            View::Resources => {
+                go(ui, Icon::Level, &tr!("level-tool"), &tr!("level-tool-tip"), true, false, Action::Level);
+                gap(ui);
+            }
+        }
         let label = ui.label(egui::RichText::new(tr!("option-data-date")).size(12.0).color(t.text_dim));
         ui.add_space(6.0);
         ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
-        let date = crate::date_field(ui, egui::Id::unique("data-date"), label.id, state.data_date, 90.0);
+        let date = crate::date_field(ui, egui::Id::unique("data-date"), label.id, state.data_date, 102.0);
         if let Some(d) = date {
             action = Some(Action::Options(serde_json::json!({ "data_date": d.map(|d| d.to_string()) })));
         }

@@ -624,14 +624,21 @@ pub(crate) fn show(
         // Room at the right for the sort's triangle, or for a figure's margin.
         let room = if sorted.is_some() { 20.0 } else { 9.0 };
         let clip = cell.shrink(1.0).intersect(Rect::from_min_max(header.min, pos2(chart_left - 1.0, header.bottom())));
+        let sortable = options.sort_key(k).is_some();
+        let hovered = sortable && clip.width() > 4.0 && header_response.hover_pos().is_some_and(|p| clip.contains(p));
+        if hovered {
+            painter.rect_filled(clip, 0.0, t.hover.gamma_multiply(0.55));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         let clipped = painter.with_clip_rect(clip);
         // Figures' titles at the right, over their figures; the others at the left.
-        let mut job = egui::text::LayoutJob::simple_singleline(short, FontId::proportional(12.0), t.header_text);
+        let ink = if hovered || sorted.is_some() { t.text } else { t.header_text };
+        let mut job = egui::text::LayoutJob::simple_singleline(short, FontId::proportional(12.0), ink);
         job.wrap = egui::text::TextWrapping::truncate_at_width((w - room - 6.0).max(1.0));
         let title = painter.layout_job(job);
         let right = x + w - room;
         let x_title = if numeric(k) { right - title.size().x } else { x + 8.0 };
-        clipped.galley(pos2(x_title, header.center().y - title.size().y / 2.0), title, t.header_text);
+        clipped.galley(pos2(x_title, header.center().y - title.size().y / 2.0), title, ink);
         if let Some(down) = sorted {
             let c = pos2(x + w - 9.0, header.center().y);
             let (tip, base) = if down { (c.y + 3.0, c.y - 2.0) } else { (c.y - 3.0, c.y + 2.0) };
@@ -695,36 +702,45 @@ pub(crate) fn show(
     // Today, at the middle of its day: on the ruler's days, its number on a red tag.
     let today_x = options.today.map(|d| (d, x_of(d.days(), chart_left) + scale / 2.0));
     let mut month_end = f32::NEG_INFINITY;
+    let mut last_year: Option<i32> = None;
     for k in first_day.max(0)..=last_day.min(days) {
         let Some(d) = Date::from_days(from + k) else { continue };
         let (y, m, day) = d.ymd();
         let xd = x_of(d.days(), chart_left);
         // A month's name at its first day (the first one in view at the left edge), when it
-        // doesn't run into the one before.
+        // doesn't run into the one before. Repeat the year only on January, the first visible
+        // month, marked months, or when the month column is wide enough.
         if day == 1 || k == first_day.max(0) {
             let mark = session.project.month_marks.iter().find(|x| x.month.ymd().0 == y && x.month.ymd().1 == m);
-            let text = match mark.filter(|x| !x.name.is_empty()) {
-                Some(x) => format!("{} {y} · {}", tr!(&format!("month-{m}")), x.name),
-                None => format!("{} {y}", tr!(&format!("month-{m}"))),
-            };
+            let next_date = Date::from_ymd(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1);
+            let next_x = next_date.map(|n| x_of(n.days(), chart_left));
+            let at = if day == 1 { xd } else { xd.max(chart_left) };
+            let span = next_x.map_or(f32::INFINITY, |n| n - at);
             // A marked month: a line along the foot of its strip of the ruler.
             if let Some(x) = mark {
                 let color = note_color(&x.color, t.red);
                 let first = x.month.days();
-                let next = Date::from_ymd(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1).map_or(first + 31, |n| n.days());
+                let next = next_date.map_or(first + 31, |n| n.days());
                 let strip = Rect::from_min_max(pos2(x_of(first, chart_left), header.top()), pos2(x_of(next, chart_left), header.center().y));
-                chart_header.hline(strip.x_range(), strip.bottom() - 1.0, Stroke::new(1.0, color.gamma_multiply(0.7)));
+                chart_header.hline(strip.x_range(), strip.bottom() - 1.0, Stroke::new(1.5, color.gamma_multiply(0.75)));
             }
-            let galley = chart_header.layout_no_wrap(text, FontId::proportional(12.0), t.header_text);
-            let at = if day == 1 { xd } else { xd.max(chart_left) };
-            if day == 1 {
+            // Only draw the month divider if it won't cut through a preceding month's label.
+            if day == 1 && xd >= month_end - 2.0 {
                 chart_header.vline(xd, header.top()..=header.center().y, Stroke::new(1.0, t.gridline));
             }
+            let month_name = tr!(&format!("month-{m}"));
+            let show_year = last_year != Some(y) || m == 1 || mark.is_some() || span >= 68.0;
+            let text = match mark.filter(|x| !x.name.is_empty()) {
+                Some(x) => format!("{month_name} {y} · {}", x.name),
+                None if show_year => format!("{month_name} {y}"),
+                None => month_name,
+            };
+            let galley = chart_header.layout_no_wrap(text, FontId::proportional(12.0), t.header_text);
             // The name held at the left edge gives way to the next month's when they'd meet.
-            let next = Date::from_ymd(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1).map(|n| x_of(n.days(), chart_left));
-            let crowded = day != 1 && next.is_some_and(|n| n < at + 4.0 + galley.size().x + 8.0);
-            if at + 4.0 > month_end && !crowded {
+            let crowded = day != 1 && next_x.is_some_and(|n| n < at + 4.0 + galley.size().x + 6.0);
+            if at + 4.0 >= month_end && !crowded {
                 month_end = at + 4.0 + galley.size().x + 8.0;
+                last_year = Some(y);
                 chart_header.galley(pos2(at + 4.0, header.top() + 11.0 - galley.size().y / 2.0), galley, t.header_text);
             }
         }
@@ -1414,17 +1430,30 @@ fn bar(
     let span = |a: Date, b: Date| (x_of(a), x_of(b) + scale);
     let size = if look.half < 8.0 { 11.0 } else { 12.0 };
     let written = |color: egui::Color32| painter.layout_no_wrap(name.to_string(), FontId::proportional(size), color);
-    // Beside the bar, on the row's own colour, so the lines it lies over pass under it.
+    // Beside the bar, on the row's own colour, so the lines it lies over pass under it;
+    // truncated with "…" if it meets the chart's right edge.
     let beside = |x: f32, color: egui::Color32, backdrop: egui::Color32| {
-        let galley = written(color);
-        let at = pos2(x + 8.0, mid - galley.size().y / 2.0);
+        let left = x + 8.0;
+        let room = painter.clip_rect().right() - left - 4.0;
+        if room < 12.0 {
+            return;
+        }
+        let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), FontId::proportional(size), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        let at = pos2(left, mid - galley.size().y / 2.0);
         painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 0.0)), 3.0, backdrop.gamma_multiply(0.75));
         painter.galley(at, galley, color);
     };
     if look.summary {
         let (l, r) = span(s.early_start, s.early_finish);
-        let body = Rect::from_min_max(pos2(l, mid - 1.5), pos2(r.max(l + 6.0), mid + 1.5));
-        painter.rect_filled(body, 1.5, if look.selected { t.accent } else { look.backdrop.lerp_to_gamma(t.text_dim, 0.45) });
+        let r = r.max(l + 6.0);
+        let ink = if look.selected { t.accent } else { look.backdrop.lerp_to_gamma(t.text_dim, 0.52) };
+        let body = Rect::from_min_max(pos2(l, mid - 1.5), pos2(r, mid + 1.5));
+        painter.rect_filled(body, 1.0, ink);
+        // Subtle downward end-caps so summary spans read as WBS brackets at a glance.
+        painter.rect_filled(Rect::from_min_max(pos2(l, mid), pos2(l + 2.0, mid + 4.5)), 0.0, ink);
+        painter.rect_filled(Rect::from_min_max(pos2(r - 2.0, mid), pos2(r, mid + 4.5)), 0.0, ink);
         beside(r, t.text_dim, look.backdrop);
         return;
     }
@@ -1455,12 +1484,14 @@ fn bar(
     let body = Rect::from_min_max(pos2(l, mid - look.half), pos2(r, mid + look.half));
     // The float first: the bar's own shape, fainter, as far as it may slide.
     // See-through, as the lines of others may cross it.
-    let slack = color.gamma_multiply(0.1);
+    let slack = color.gamma_multiply(if t.dark { 0.18 } else { 0.15 });
     let late = if look.float && s.total_float > 0 { span(s.late_start, s.late_finish).1 } else { r };
     if late > r {
-        painter.rect_filled(Rect::from_min_max(body.min, pos2(late, body.bottom())), radius, slack);
+        let stretch = Rect::from_min_max(body.min, pos2(late, body.bottom()));
+        painter.rect_filled(stretch, radius, slack);
+        painter.rect_stroke(stretch, radius, Stroke::new(1.0, color.gamma_multiply(0.32)), StrokeKind::Inside);
     }
-    painter.rect_filled(body, radius, tint(if t.dark { 0.42 } else { 0.34 }));
+    painter.rect_filled(body, radius, tint(if t.dark { 0.48 } else { 0.34 }));
     if s.status == Status::InProgress
         && let Some(d) = look.data_date
     {

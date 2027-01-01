@@ -83,28 +83,30 @@ fn s_curve(ui: &mut egui::Ui, t: &Tokens, c: &Curve) {
         .max()
         .unwrap_or(1)
         .max(1);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 170.0), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 176.0), egui::Sense::hover());
     // Room on the right for the lines' names at their ends.
     let names = [tr!("ev-pv-short"), tr!("ev-ev-short"), tr!("ev-ac-short")];
     let room =
         names.iter().map(|n| ui.painter().layout_no_wrap(n.clone(), egui::FontId::proportional(10.5), t.text).size().x).fold(0.0f32, f32::max) + 10.0;
-    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 14.0), rect.max - egui::vec2(room, 18.0));
+    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 20.0), rect.max - egui::vec2(room, 18.0));
     let painter = ui.painter_at(rect);
     let span = (last.days() - first.days()).max(1) as f32;
     let x = |d: Date| plot.left() + (d.days() - first.days()) as f32 / span * plot.width();
     let y = |v: i64| plot.bottom() - v as f32 / top as f32 * plot.height();
-    // The axes, recessive: the baseline, and the budget at completion faint across.
+    // The axes, recessive: the baseline, a faint midpoint guide, and the budget at completion.
     painter.hline(plot.x_range(), plot.bottom(), egui::Stroke::new(1.0, t.border));
+    painter.hline(plot.x_range(), plot.center().y, egui::Stroke::new(1.0, t.border.gamma_multiply(0.35)));
+    let mut occupied: Vec<egui::Rect> = Vec::new();
     if c.budget > 0 {
-        painter.hline(plot.x_range(), y(c.budget), egui::Stroke::new(1.0, t.border.gamma_multiply(0.7)));
-        // Named at its left, clear of the lines' names at the right.
-        painter.text(
-            egui::pos2(plot.left(), y(c.budget) - 2.0),
+        painter.hline(plot.x_range(), y(c.budget), egui::Stroke::new(1.0, t.border.gamma_multiply(0.75)));
+        let bac = painter.text(
+            egui::pos2(plot.left(), y(c.budget) - 4.0),
             egui::Align2::LEFT_BOTTOM,
             format!("BAC {}", money_text(c.budget, c.currency)),
             egui::FontId::proportional(10.5),
             t.text_dim,
         );
+        occupied.push(bac.expand(2.0));
     }
     painter.text(plot.left_bottom() + egui::vec2(0.0, 3.0), egui::Align2::LEFT_TOP, show_date(first), egui::FontId::proportional(10.5), t.text_dim);
     painter.text(plot.right_bottom() + egui::vec2(0.0, 3.0), egui::Align2::RIGHT_TOP, show_date(last), egui::FontId::proportional(10.5), t.text_dim);
@@ -148,22 +150,30 @@ fn s_curve(ui: &mut egui::Ui, t: &Tokens, c: &Curve) {
             }
         }
     }
-    // Each line named at its end.
+    // Each line named at its end, nudged clear of BAC and other series labels.
     let ends = [
         (line.last().copied(), tr!("ev-pv-short")),
         (earned.last().map(|(d, v)| egui::pos2(x(*d), y(*v))), tr!("ev-ev-short")),
         (actual.last().map(|(d, v)| egui::pos2(x(*d), y(*v))), tr!("ev-ac-short")),
     ];
-    let mut used: Vec<f32> = Vec::new();
     for (end, name) in ends {
         let Some(p) = end else { continue };
-        // Nudged apart when two ends meet.
-        let mut at = p.y;
-        while used.iter().any(|u| (u - at).abs() < 11.0) {
-            at -= 11.0;
+        let galley = painter.layout_no_wrap(name, egui::FontId::proportional(10.5), t.text);
+        let size = galley.size();
+        let lx = (p.x + 6.0).min(rect.right() - size.x - 2.0);
+        let mut cy = p.y.clamp(rect.top() + size.y / 2.0 + 1.0, plot.bottom() - size.y / 2.0);
+        let box_of = |y: f32| egui::Rect::from_min_size(egui::pos2(lx, y - size.y / 2.0), size);
+        // Prefer stepping downwards when near the top (e.g. next to BAC), otherwise upwards.
+        let step = if cy < plot.top() + 14.0 { 12.0 } else { -12.0 };
+        for _ in 0..8 {
+            if !occupied.iter().any(|r| r.intersects(box_of(cy))) {
+                break;
+            }
+            cy = (cy + step).clamp(rect.top() + size.y / 2.0 + 1.0, plot.bottom() - size.y / 2.0);
         }
-        used.push(at);
-        painter.text(egui::pos2(p.x + 6.0, at), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(10.5), t.text);
+        let placed = box_of(cy);
+        occupied.push(placed.expand(2.0));
+        painter.galley(placed.min, galley, t.text);
     }
     // Under the pointer: the day, and the figures by then.
     if let Some(pointer) = response.hover_pos().filter(|p| plot.x_range().contains(p.x)) {

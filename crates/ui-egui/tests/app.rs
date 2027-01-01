@@ -1258,3 +1258,15 @@ fn the_code_and_the_selection_keep_together() {
     h.run_steps(3);
     assert!(h.state().code_editor.text.contains("- B10 Earthworks | 6d | from 2026-12-07 | after A10 FS+10"));
 }
+
+/// Details' Relationships tab exposes accessible labels on its predecessor form (regression for
+/// the unlabelled relationship-kind combo box).
+#[test]
+fn details_relationships_tab_is_accessible() {
+    let mut h = harness(PerthApp::default());
+    h.state_mut().selected = Some(8);
+    h.state_mut().side = Some(mkperth_ui_egui::Side::Details);
+    h.state_mut().details_tab = mkperth_ui_egui::DetailsTab::Relationships;
+    h.run_steps(3);
+    assert!(h.query_by_label("Add").is_some());
+}

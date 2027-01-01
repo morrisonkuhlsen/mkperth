@@ -1273,11 +1273,15 @@ impl PerthApp {
                 response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, &name));
                 if on {
                     ui.painter().rect_filled(rect, 0.0, t.grid_bg);
+                    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0)), 0.0, t.accent);
+                } else if response.hovered() {
+                    ui.painter().rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 0.0, t.hover.gamma_multiply(0.7));
                 }
                 ui.painter().vline(rect.right() - 0.5, rect.y_range(), egui::Stroke::new(1.0, t.border));
                 let mark = egui::Rect::from_center_size(egui::pos2(rect.left() + 19.0, rect.center().y), egui::vec2(13.0, 13.0));
-                icons::paint_mono(ui.painter(), mark, icon, t.text_dim);
-                ui.painter().galley(egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+                icons::paint_mono(ui.painter(), mark, icon, if on { t.accent } else { t.text_dim });
+                let label_ink = if on || response.hovered() { t.text } else { t.text_dim };
+                ui.painter().galley(egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, label_ink);
                 if response.clicked() {
                     choose = Some(view);
                 }
@@ -1555,8 +1559,13 @@ impl PerthApp {
                                     let (color, strong) = if driving { (t.text, t.text) } else { (t.text_dim, t.text_dim) };
                                     ui.label(calc_job(ui.ctx(), line, &calculation.dates, color, strong));
                                     if driving {
-                                        ui.add_space(4.0);
-                                        ui.label(egui::RichText::new(tr!("calc-driving")).size(11.0).color(t.accent));
+                                        ui.add_space(6.0);
+                                        let tag = tr!("calc-driving");
+                                        let galley = ui.painter().layout_no_wrap(tag.clone(), egui::FontId::proportional(10.5), t.accent);
+                                        let (pill, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(10.0, 3.0), egui::Sense::hover());
+                                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &tag));
+                                        ui.painter().rect_filled(pill, theme::RADIUS, t.accent_soft);
+                                        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, t.accent);
                                     }
                                 });
                                 if row.response.contains_pointer() {
@@ -1674,8 +1683,8 @@ impl PerthApp {
         let mut tab = self.details_tab;
         // Wrapped: the tabs are wider than the pane in some languages.
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
-            ui.spacing_mut().item_spacing = egui::vec2(1.0, 2.0);
+            ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 3.0);
             ui.spacing_mut().interact_size.y = 22.0;
             for (k, name) in [
                 (DetailsTab::General, tr!("details-general")),
@@ -1686,11 +1695,15 @@ impl PerthApp {
                 (DetailsTab::Costs, tr!("details-costs")),
                 (DetailsTab::Comments, tr!("details-comments")),
             ] {
-                let ink = if tab == k { t.text } else { t.text_dim };
+                let on = tab == k;
+                let ink = if on { t.accent } else { t.text_dim };
                 ui.selectable_value(&mut tab, k, egui::RichText::new(name).size(12.0).color(ink));
             }
         });
         ui.add_space(6.0);
+        let sep_y = ui.cursor().top();
+        ui.painter().hline((ui.max_rect().left() - 14.0)..=(ui.max_rect().right() + 14.0), sep_y, egui::Stroke::new(1.0, t.border));
+        ui.add_space(8.0);
         // Notes typed and not yet saved when another tab took over.
         if tab != DetailsTab::Notes {
             let key = egui::Id::unique(("notes", i)).with("text");
@@ -1854,11 +1867,24 @@ impl PerthApp {
                         fact(ui, tr!("col-late-finish"), show_date(s.late_finish));
                         fact(ui, tr!("col-total-float"), days_text(s.total_float_minutes, day));
                         fact(ui, tr!("col-free-float"), days_text(s.free_float_minutes, day));
-                        if s.critical {
-                            ui.label(egui::RichText::new(tr!("detail-critical")).size(12.5).color(t.red));
-                        }
-                        if s.longest_path {
-                            ui.label(egui::RichText::new(tr!("detail-longest-path")).size(12.5).color(t.text));
+                        if s.critical || s.longest_path {
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                                let badge = |ui: &mut egui::Ui, text: String, ink: egui::Color32, bg: egui::Color32| {
+                                    let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(11.5), ink);
+                                    let (pill, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(12.0, 6.0), egui::Sense::hover());
+                                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+                                    ui.painter().rect_filled(pill, theme::RADIUS, bg);
+                                    ui.painter().galley(pill.center() - galley.size() / 2.0, galley, ink);
+                                };
+                                if s.critical {
+                                    badge(ui, tr!("detail-critical"), t.red, t.red.gamma_multiply(if t.dark { 0.18 } else { 0.13 }));
+                                }
+                                if s.longest_path {
+                                    badge(ui, tr!("detail-longest-path"), t.text, t.hover);
+                                }
+                            });
                         }
                     }
                 }
@@ -1892,21 +1918,29 @@ impl PerthApp {
                         }
                     }
                     // A new predecessor: its ID, the kind and the lag.
-                    theme::section(ui, &tr!("relationship-add-title"));
+                    let add_label = theme::section(ui, &tr!("relationship-add-title"));
                     let mut add = false;
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.link.0).hint_text(tr!("relationship-id-hint")).desired_width(90.0));
-                        egui::ComboBox::from_id_salt("link-kind").selected_text(self.link.1.code()).width(48.0).show_ui(ui, |ui| {
-                            for k in [
-                                RelationshipType::FinishToStart,
-                                RelationshipType::StartToStart,
-                                RelationshipType::FinishToFinish,
-                                RelationshipType::StartToFinish,
-                            ] {
-                                ui.selectable_value(&mut self.link.1, k, k.code());
-                            }
-                        });
-                        ui.add(egui::DragValue::new(&mut self.link.2).range(-999..=999)).on_hover_text(tr!("relationship-lag-tip"));
+                        ui.add(egui::TextEdit::singleline(&mut self.link.0).hint_text(tr!("relationship-id-hint")).desired_width(86.0))
+                            .labelled_by(add_label);
+                        egui::ComboBox::from_id_salt("link-kind")
+                            .selected_text(self.link.1.code())
+                            .width(48.0)
+                            .show_ui(ui, |ui| {
+                                for k in [
+                                    RelationshipType::FinishToStart,
+                                    RelationshipType::StartToStart,
+                                    RelationshipType::FinishToFinish,
+                                    RelationshipType::StartToFinish,
+                                ] {
+                                    ui.selectable_value(&mut self.link.1, k, k.code());
+                                }
+                            })
+                            .response
+                            .labelled_by(add_label);
+                        ui.add(egui::DragValue::new(&mut self.link.2).range(-999..=999))
+                            .labelled_by(add_label)
+                            .on_hover_text(tr!("relationship-lag-tip"));
                         add = ui.button(tr!("relationship-add")).clicked();
                     });
                     if add && !self.link.0.trim().is_empty() {
@@ -2273,7 +2307,11 @@ impl PerthApp {
         if chrome::tool_response(&mut row, Icon::Code, &tr!("code-view"), &tr!("code-view-tip"), true, self.code).clicked() {
             self.code = !self.code;
         }
-        row.add_space(10.0);
+        let bar_sep = |ui: &mut egui::Ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(11.0, 12.0), egui::Sense::hover());
+            ui.painter().vline(r.center().x.round() + 0.5, r.y_range(), egui::Stroke::new(1.0, t.border));
+        };
+        bar_sep(&mut row);
         for (icon, name, tip, view) in [
             (Icon::Gantt, tr!("activities-view"), tr!("activities-view-tip"), View::Activities),
             (Icon::People, tr!("resources-view"), tr!("resources-view-tip"), View::Resources),
@@ -2283,11 +2321,11 @@ impl PerthApp {
                 self.open_view(view);
             }
         }
-        row.add_space(10.0);
+        bar_sep(&mut row);
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             self.side_switches(ui);
-            ui.add_space(10.0);
+            bar_sep(ui);
             // The zoom's figure opens the usual ones; a double click puts it back to 100%.
             let percent = quiet_text(ui, &format!("{zoom}%"), t.text_dim);
             percent.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr!("zoom-named", n = zoom)));
@@ -2308,7 +2346,7 @@ impl PerthApp {
             if autosave.on_hover_text(if on { tr!("autosave-on-tip") } else { tr!("autosave-off-tip") }).clicked() {
                 self.toggle_autosave();
             }
-            ui.add_space(10.0);
+            bar_sep(ui);
             ui.label(egui::RichText::new(facts.join("   ·   ")).color(t.text_dim).size(12.0));
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

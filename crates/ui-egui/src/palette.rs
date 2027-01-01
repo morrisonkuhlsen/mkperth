@@ -58,6 +58,12 @@ pub(crate) fn show(ctx: &egui::Context, palette: &mut Palette, commands: &[Comma
     }
     let screen = ctx.content_rect();
     let width = WIDTH.min(screen.width() - 32.0);
+    // A quiet scrim separates the floating palette from the schedule underneath.
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("palette-scrim"))).rect_filled(
+        screen,
+        0.0,
+        egui::Color32::from_black_alpha(if t.dark { 72 } else { 24 }),
+    );
     let mut outcome = Outcome::Open;
     let area = egui::Area::new(egui::Id::unique("palette"))
         .order(egui::Order::Foreground)
@@ -65,7 +71,7 @@ pub(crate) fn show(ctx: &egui::Context, palette: &mut Palette, commands: &[Comma
         .show(ctx, |ui| {
             let frame = egui::Frame::new()
                 .fill(t.ribbon)
-                .stroke(Stroke::new(1.0, t.border))
+                .stroke(Stroke::new(1.0, t.header_line))
                 .corner_radius(theme::RADIUS + 4)
                 .shadow(ui.visuals().popup_shadow);
             frame.show(ui, |ui| {
@@ -74,13 +80,16 @@ pub(crate) fn show(ctx: &egui::Context, palette: &mut Palette, commands: &[Comma
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(15.0, 20.0), Sense::hover());
+                    icons::paint_mono(ui.painter(), egui::Rect::from_center_size(icon_rect.center(), vec2(14.0, 14.0)), Icon::Search, t.text_dim);
+                    ui.add_space(4.0);
                     let hint = tr!("palette-hint");
                     let field = egui::TextEdit::singleline(&mut palette.query)
                         .id(egui::Id::unique("palette-query"))
                         .frame(egui::Frame::NONE)
                         .font(FontId::proportional(14.0))
                         .hint_text(hint.as_str())
-                        .desired_width(width - 28.0);
+                        .desired_width(width - 52.0);
                     let response = ui.add(field);
                     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &hint));
                     if response.changed() {
@@ -136,7 +145,16 @@ pub(crate) fn show(ctx: &egui::Context, palette: &mut Palette, commands: &[Comma
                         let chevron = egui::Rect::from_center_size(pos2(group.right() + 9.0, y), vec2(7.0, 7.0));
                         icons::paint_mono(painter, chevron, Icon::ChevronRight, t.text_dim.gamma_multiply(0.7));
                         painter.text(pos2(group.right() + 18.0, y), Align2::LEFT_CENTER, &command.name, FontId::proportional(13.0), t.text);
-                        painter.text(pos2(rect.right() - 16.0, y), Align2::RIGHT_CENTER, &command.shortcut, FontId::proportional(11.5), t.text_dim);
+                        if !command.shortcut.is_empty() {
+                            let galley = painter.layout_no_wrap(command.shortcut.clone(), FontId::proportional(11.0), t.text_dim);
+                            let cap = egui::Rect::from_min_size(
+                                pos2(rect.right() - 16.0 - galley.size().x - 10.0, y - (galley.size().y + 4.0) / 2.0),
+                                galley.size() + vec2(10.0, 4.0),
+                            );
+                            painter.rect_filled(cap, 3.0, if on { t.ribbon } else { t.header_bg });
+                            painter.rect_stroke(cap, 3.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                            painter.galley(cap.center() - galley.size() / 2.0, galley, t.text_dim);
+                        }
                         if response.clicked() || (enter && on) {
                             outcome = Outcome::Run(command.action.clone());
                         }
